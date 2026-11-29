@@ -3,10 +3,10 @@ import re
 from dotenv import load_dotenv
 
 from flask import Flask, flash, render_template, redirect, abort, request, session
-from psycopg2.errors import UniqueViolation
-from werkzeug.security import generate_password_hash, check_password_hash
+import psycopg2
 
 from helpers import query, login_required, apology
+from supabase_auth import SupabaseAuthError, auth_request
 from detectors.perplexity import Perplexity
 from detectors.bert_classifier import DistilBertDetector
 
@@ -22,9 +22,62 @@ app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 
 # Pragmatic email pattern: local part, "@", domain with at least one dot
 EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$")
+SUPABASE_AUTH_PASSWORD_MARKER = "!supabase-auth-managed!"
 
 DETECTORS = [Perplexity(), DistilBertDetector()]
 MAX_CHARS = 5000
+
+
+def auth_error_response(error, operation):
+    code = error.code.lower()
+    if code in ("not_configured", "invalid_configuration"):
+        return apology(
+            "Supabase Auth is not configured. Set SUPABASE_URL and "
+            "SUPABASE_ANON_KEY (or SUPABASE_PUBLISHABLE_KEY) in your local .env file.",
+            503,
+        )
+    if code == "connection_error":
+        return apology("Could not reach Supabase Auth. Check your connection and try again.", 503)
+    if code == "email_not_confirmed":
+        return apology("Confirm your email address before logging in.", 403)
+    if code in ("invalid_credentials", "invalid_grant"):
+        return apology("Invalid email or password.", 403)
+    if code in ("user_already_exists", "user_already_registered", "email_exists"):
+        return apology(
+            "An account may already exist for that email. Log in or reset its password.",
+            400,
+        )
+    if code == "weak_password":
+        return apology("Choose a stronger password.", 400)
+    if operation == "register":
+        return apology("Supabase could not create the account. Check Auth settings and try again.", 502)
+    return apology("Supabase could not complete login. Check Auth settings and try again.", 502)
+
+
+def get_or_create_teacher_id(user):
+    email = user.get("email")
+    if not isinstance(email, str) or not email.strip():
+        return None
+    email = email.strip().lower()
+
+    metadata = user.get("user_metadata")
+    metadata = metadata if isinstance(metadata, dict) else {}
+    name = metadata.get("name")
+    name = name.strip() if isinstance(name, str) else ""
+    insert_name = name or email.split("@", 1)[0]
+
+    # password_hash is a legacy NOT NULL column; it is no longer used for authentication.
+    rows = query(
+        """
+        INSERT INTO teachers (email, name, password_hash)
+        VALUES (%s, %s, %s)
+        ON CONFLICT (email) DO UPDATE
+        SET name = COALESCE(%s, teachers.name)
+        RETURNING id
+        """,
+        (email, insert_name, SUPABASE_AUTH_PASSWORD_MARKER, name or None),
+    )
+    return rows[0]["id"] if rows else None
 
 
 
@@ -123,8 +176,8 @@ def register():
     """Register user"""
     if request.method == "POST":
         # variables
-        name = request.form.get("username")
-        email = request.form.get("email")
+        name = (request.form.get("username") or "").strip()
+        email = (request.form.get("email") or "").strip().lower()
         password = request.form.get("password")
         pass_conf = request.form.get("confirmation")
 
@@ -135,66 +188,72 @@ def register():
             return apology("password dosent match")
 
         # verify email with RE
-        email = email.strip().lower()
         if len(email) > 254 or not EMAIL_RE.fullmatch(email):
             return apology("please enter a valid email address")
 
-        # add the user to the db
         try:
-            hash = generate_password_hash(password, method='scrypt', salt_length=16)
-            query(
-                "INSERT into teatchers (email, username, hash) VALUES (%s, %s, %s)",
-                (email, name, hash),
-                fetch=False,
+            response = auth_request(
+                "signup",
+                {"email": email, "password": password, "data": {"name": name.strip()}},
             )
-        except UniqueViolation:
-            return apology("An account with that email or username already exists.")
-        flash(f"Successfully registerd !")
+        except SupabaseAuthError as error:
+            return auth_error_response(error, "register")
+
+        if response.get("access_token"):
+            flash("Account created. You can now log in.")
+        else:
+            flash("Check your email to confirm your account, then log in.")
         return redirect("/login")
 
-    # the user reatch by git
     return render_template("register.html")
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
     """Log user in"""
 
-    # Forget any user_id
     session.clear()
 
     # User reached route via POST (as by submitting a form via POST)
     if request.method == "POST":
                 
-        # Ensure email was submitted
-        if not request.form.get("email"):
-            return apology("must provide email", 403)
+        email = (request.form.get("email") or "").strip().lower()
+        password = request.form.get("password") or ""
 
-        # Ensure password was submitted
-        elif not request.form.get("password"):
+        if not email:
+            return apology("must provide email", 403)
+        if not password:
             return apology("must provide password", 403)
 
-        # Query database for email
-        rows = query(
-            "SELECT * FROM teatchers WHERE email = %s",
-            (request.form.get("email"),),
-        )
+        try:
+            response = auth_request(
+                "token?grant_type=password",
+                {"email": email, "password": password},
+            )
+        except SupabaseAuthError as error:
+            return auth_error_response(error, "login")
 
-        # Ensure username exists and password is correct
-        if len(rows) != 1 or not check_password_hash(
-            rows[0]["hash"], request.form.get("password")
-        ):
-            return apology("invalid email and/or password", 403)
+        user = response.get("user")
+        if not response.get("access_token") or not isinstance(user, dict):
+            return apology("Invalid email or password.", 403)
 
-        # Remember which user has logged in
-        session["user_id"] = rows[0]["id"]
+        try:
+            teacher_id = get_or_create_teacher_id(user)
+        except psycopg2.Error:
+            return apology(
+                "You are authenticated, but your teacher profile is unavailable. Try again later.",
+                503,
+            )
+        if teacher_id is None:
+            return apology("Supabase did not return a usable teacher profile.", 502)
+
+        session.clear()
+        session["user_id"] = teacher_id
 
         # Redirect user to home page
-        flash(f"Success !")
+        flash("Successfully logged in.")
         return redirect("/")
 
-    # User reached route via GET (as by clicking a link or via redirect)
-    else:
-        return render_template("login.html")
+    return render_template("login.html")
 
 
 @app.route("/logout")

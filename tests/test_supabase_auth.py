@@ -1,0 +1,67 @@
+import io
+import json
+import os
+import unittest
+from unittest.mock import patch
+from urllib.error import HTTPError
+
+from supabase_auth import SupabaseAuthError, auth_request
+
+
+class SupabaseAuthTests(unittest.TestCase):
+    @patch.dict(
+        os.environ,
+        {
+            "SUPABASE_URL": "https://example.supabase.co",
+            "SUPABASE_ANON_KEY": "public-test-key",
+        },
+    )
+    @patch("supabase_auth.urlopen")
+    def test_auth_request_sends_public_key_and_parses_json(self, urlopen):
+        response = unittest.mock.Mock()
+        response.__enter__ = unittest.mock.Mock(return_value=response)
+        response.__exit__ = unittest.mock.Mock(return_value=False)
+        response.read.return_value = b'{"user": {"id": "test-id"}}'
+        urlopen.return_value = response
+
+        result = auth_request("signup", {"email": "teacher@example.com"})
+
+        request = urlopen.call_args.args[0]
+        self.assertEqual(request.full_url, "https://example.supabase.co/auth/v1/signup")
+        self.assertEqual(request.get_header("Apikey"), "public-test-key")
+        self.assertEqual(json.loads(request.data), {"email": "teacher@example.com"})
+        self.assertEqual(result, {"user": {"id": "test-id"}})
+
+    @patch.dict(os.environ, {"SUPABASE_URL": "https://example.supabase.co"}, clear=False)
+    def test_auth_request_requires_public_configuration(self):
+        with patch.dict(os.environ, {"SUPABASE_ANON_KEY": ""}):
+            with self.assertRaises(SupabaseAuthError) as raised:
+                auth_request("signup", {})
+        self.assertEqual(raised.exception.code, "not_configured")
+
+    @patch.dict(
+        os.environ,
+        {
+            "SUPABASE_URL": "https://example.supabase.co",
+            "SUPABASE_ANON_KEY": "public-test-key",
+        },
+    )
+    @patch("supabase_auth.urlopen")
+    def test_auth_http_error_exposes_only_error_code(self, urlopen):
+        urlopen.side_effect = HTTPError(
+            "https://example.supabase.co/auth/v1/token",
+            400,
+            "Bad Request",
+            None,
+            io.BytesIO(b'{"code":"invalid_credentials","message":"not shown"}'),
+        )
+
+        with self.assertRaises(SupabaseAuthError) as raised:
+            auth_request("token?grant_type=password", {"password": "do-not-log"})
+
+        self.assertEqual(raised.exception.code, "invalid_credentials")
+        self.assertNotIn("do-not-log", str(raised.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()

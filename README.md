@@ -38,7 +38,18 @@ I did it this way because the two detectors are very different inside, but the r
 
 1. create and activate a virtual environment (Optional) .
 2. Install the requirements: `pip install -r requirements.txt`
-3. From the project folder, run `flask run` and open the link
+3. Copy `.env.example` to `.env` and set `SECRET_KEY`, `DATABASE_URL`, `SUPABASE_URL`, and either `SUPABASE_ANON_KEY` or `SUPABASE_PUBLISHABLE_KEY`.
+4. From the project folder, run `flask --app app run` and open the link.
+
+## Authentication
+
+Registration and login use Supabase Auth's email/password API with the project URL and a public anon/publishable key. Get both from the Supabase project's API settings. Never put a `service_role` key in this app or expose it to a browser.
+
+Email confirmation is controlled by the Supabase project's Auth settings. When confirmation is enabled, registration asks the user to confirm through the email Supabase sends before logging in. When it is disabled, the user can log in immediately.
+
+The existing `teachers.id` is a bigint referenced by `classrooms.teacher_id`, so the app keeps using that ID for classroom ownership and maps an authenticated account to its teacher profile by email. Keep the Supabase Auth email the same as the teacher profile email. The legacy `teachers.password_hash` column is required by the existing schema but is no longer used for authentication; new profiles receive a non-password marker, while existing hashes are left unchanged.
+
+Existing accounts created with the old local password flow do not automatically exist in Supabase Auth, and their password hashes are not migrated. Register again with the same email and choose a new password; after confirming the email if required, log in. The profile is reused by email, preserving its existing teacher ID and classrooms. If the email is already registered in Supabase Auth, reset that user's password in the Supabase Dashboard, then log in with the same email.
 
 The first time you start it, it downloads GPT-2 and DistilBERT from Hugging Face. That takes a few minutes and a few hundred MB, so you need internet for the first run. After that it uses the cached files. It also takes a few seconds to start because both models are loaded into memory.
 
