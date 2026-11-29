@@ -23,16 +23,16 @@ def login_required(f):
     return decorated_function
 
 
-def query(sql, param="None", fetch=True):
+def query(sql, *params, fetch=True):
     conn = get_connection()
-    with conn:
-        try:
-            with conn:
-                with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-                    if fetch and cur.description:
-                        return cur.fetchall()
-        finally:
-            conn.close()
+    try:
+        with conn:
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                cur.execute(sql, params)
+                if fetch:
+                    return cur.fetchall()
+    finally:
+        conn.close()
 
 def apology(message, code=400):
     """Render an apology message to the  user."""
