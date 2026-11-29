@@ -13,4 +13,7 @@
 
         <a class="link-secondary" href="/">Return home</a>
     </section>
+    {% for message in get_flashed_messages() %}
+    <div class="alert">{{ message }}</div>
+{% endfor %}
 {% endblock %}

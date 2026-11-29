@@ -1,7 +1,8 @@
 import os
+import re
 from dotenv import load_dotenv
 
-from flask import Flask, flash, render_template, redirect, request, session
+from flask import Flask, flash, render_template, redirect, abort, request, session
 from werkzeug.security import generate_password_hash, check_password_hash
 
 from helpers import query, login_required, apology
@@ -18,6 +19,9 @@ app.secret_key = os.environ["SECRET_KEY"] # add secret key to env
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 
+# Pragmatic email pattern: local part, "@", domain with at least one dot
+EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$")
+
 DETECTORS = [Perplexity(), DistilBertDetector()]
 MAX_CHARS = 5000
 
@@ -25,8 +29,93 @@ MAX_CHARS = 5000
 
 @app.route("/")
 @login_required
-def index():
-    return render_template("index.html")
+def dashboard():
+    classrooms = query("""
+        SELECT c.id, c.name, c.school_year, COUNT(s.id) AS student_count
+        FROM classrooms c
+        LEFT JOIN students s ON s.classroom_id = c.id
+        WHERE c.teacher_id = %s
+        GROUP BY c.id
+        ORDER BY c.created_at DESC
+    """, (session["user_id"],))
+    return render_template("dashboard.html", classrooms=classrooms)
+
+@app.route("/classrooms/add", methods=["GET", "POST"])
+@login_required
+def add_classroom():
+    if request.method == "POST":
+        name = request.form.get("name", "").strip()
+        school_year = request.form.get("school_year", "").strip()
+
+        if not name:
+            flash("Classroom name is required.")
+            return render_template("add_classroom.html"), 400
+
+        query(
+            "INSERT INTO classrooms (teacher_id, name, school_year) VALUES (%s, %s, %s)",
+            (session["user_id"], name, school_year or None),
+            fetch=False,
+        )
+        return redirect("/dashboard")
+
+    return render_template("add_classroom.html")
+
+def get_owned_classroom(classroom_id):
+    rows = query(
+        "SELECT * FROM classrooms WHERE id = %s AND teacher_id = %s",
+        (classroom_id, session["user_id"]),
+    )
+    if not rows:
+        abort(404)
+    return rows[0]
+
+
+@app.route("/classrooms/<int:classroom_id>/students/add", methods=["GET", "POST"])
+@login_required
+def add_students(classroom_id):
+    classroom = get_owned_classroom(classroom_id)
+
+    if request.method == "POST":
+        raw = request.form.get("names", "")
+        names = [n.strip() for n in raw.splitlines() if n.strip()]
+
+        if not names:
+            flash("Enter at least one student name.")
+            return render_template("add_students.html", classroom=classroom), 400
+
+        placeholders = ", ".join(["(%s, %s)"] * len(names))
+        params = [value for n in names for value in (classroom_id, n)]
+        query(
+            f"INSERT INTO students (classroom_id, name) VALUES {placeholders}",
+            params,
+            fetch=False,
+        )
+        flash(f"Added {len(names)} student(s).")
+        return redirect("/dashboard")
+
+    return render_template("add_students.html", classroom=classroom)
+
+
+@app.route("/analyze", methods=["GET", "POST"])
+@login_required
+def analyze():
+    if request.method == "POST":
+        # get and check user input
+        input_text = (request.form.get("input_text") or "").strip()
+        if not input_text:
+            return apology("please provide a text first")
+        if len(input_text) > MAX_CHARS:
+            return apology(f"Maximum characters allowed is {MAX_CHARS}")
+
+        # analyzing process
+        results = []
+        for detector in DETECTORS:
+            results.append(detector.safe_analyze(input_text))
+
+        return render_template("results.html", text=input_text, results=results)
+
+    return render_template("analyze.html")
+
 
 @app.route("/register", methods=["GET", "POST"])
 def register():
@@ -45,7 +134,9 @@ def register():
             return apology("password dosent match")
 
         # verify email with RE
-        # TODO 
+        email = email.strip().lower()
+        if len(email) > 254 or not EMAIL_RE.fullmatch(email):
+            return apology("please enter a valid email address")
 
         # add the user to the db
         try:
@@ -113,23 +204,3 @@ def logout():
     return redirect("/")
 
 
-
-@app.route("/analyze", methods=["GET", "POST"])
-@login_required
-def analyze():
-    if request.method == "POST":
-        # get and check user input
-        input_text = (request.form.get("input_text") or "").strip()
-        if not input_text:
-            return apology("please provide a text first")
-        if len(input_text) > MAX_CHARS:
-            return apology(f"Maximum characters allowed is {MAX_CHARS}")
-
-        # analyzing process
-        results = []
-        for detector in DETECTORS:
-            results.append(detector.safe_analyze(input_text))
-
-        return render_template("results.html", text=input_text, results=results)
-
-    return render_template("analyze.html")
