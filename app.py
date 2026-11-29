@@ -56,7 +56,7 @@ def add_classroom():
             (session["user_id"], name, school_year or None),
             fetch=False,
         )
-        return redirect("/dashboard")
+        return redirect("/")
 
     return render_template("add_classroom.html")
 
@@ -91,7 +91,7 @@ def add_students(classroom_id):
             fetch=False,
         )
         flash(f"Added {len(names)} student(s).")
-        return redirect("/dashboard")
+        return redirect("/")
 
     return render_template("add_students.html", classroom=classroom)
 
@@ -141,7 +141,11 @@ def register():
         # add the user to the db
         try:
             hash = generate_password_hash(password, method='scrypt', salt_length=16)
-            query("INSERT into teatchers (email, username, hash) VALUES (?, ?, ?)", email, name, hash)
+            query(
+                "INSERT into teatchers (email, username, hash) VALUES (%s, %s, %s)",
+                (email, name, hash),
+                fetch=False,
+            )
         except ValueError:
             # verify "a duplicate name error raised "
             return apology("the name already existe")
@@ -171,7 +175,8 @@ def login():
 
         # Query database for email
         rows = query(
-            "SELECT * FROM teatchers WHERE email = ?", request.form.get("email")
+            "SELECT * FROM teatchers WHERE email = %s",
+            (request.form.get("email"),),
         )
 
         # Ensure username exists and password is correct
