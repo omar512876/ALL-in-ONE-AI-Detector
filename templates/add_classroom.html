@@ -1,0 +1,9 @@
+{% extends "layout.html" %}
+{% block main %}
+<h1>Add classroom</h1>
+<form method="post">
+  <input name="name" placeholder="Classroom name" required>
+  <input name="school_year" placeholder="School year (e.g. 2026-2027)">
+  <button type="submit">Save</button>
+</form>
+{% endblock %}

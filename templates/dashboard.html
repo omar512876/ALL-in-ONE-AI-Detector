@@ -1,0 +1,21 @@
+{% extends "layout.html" %}
+{% block main %}
+<h1>My classrooms</h1>
+<a href="/classrooms/add">Add classroom</a>
+
+{% if classrooms %}
+<table>
+  <tr><th>Name</th><th>Year</th><th>Students</th><th></th></tr>
+  {% for c in classrooms %}
+  <tr>
+    <td>{{ c.name }}</td>
+    <td>{{ c.school_year or "" }}</td>
+    <td>{{ c.student_count }}</td>
+    <td><a href="/classrooms/{{ c.id }}/students/add">Add students</a></td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p>No classrooms yet. Add your first one.</p>
+{% endif %}
+{% endblock %}
