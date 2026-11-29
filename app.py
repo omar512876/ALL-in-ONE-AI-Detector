@@ -3,6 +3,7 @@ import re
 from dotenv import load_dotenv
 
 from flask import Flask, flash, render_template, redirect, abort, request, session
+from psycopg2.errors import UniqueViolation
 from werkzeug.security import generate_password_hash, check_password_hash
 
 from helpers import query, login_required, apology
@@ -146,9 +147,8 @@ def register():
                 (email, name, hash),
                 fetch=False,
             )
-        except ValueError:
-            # verify "a duplicate name error raised "
-            return apology("the name already existe")
+        except UniqueViolation:
+            return apology("An account with that email or username already exists.")
         flash(f"Successfully registerd !")
         return redirect("/login")
 

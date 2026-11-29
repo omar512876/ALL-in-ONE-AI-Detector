@@ -43,6 +43,16 @@ h3 { font-size: 1rem; margin: 0 0 0.25rem; }
 .muted { color: var(--muted); margin: 0; }
 
 .analyze label { display: block; font-weight: 600; margin-bottom: 0.4rem; }
+.auth-form input {
+    width: 100%;
+    padding: 0.8rem 0.9rem;
+    margin-bottom: 0.9rem;
+    font: inherit;
+    color: var(--ink);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+}
 textarea {
     width: 100%;
     padding: 0.8rem 0.9rem;
@@ -53,7 +63,7 @@ textarea {
     border-radius: var(--radius);
     resize: vertical;
 }
-textarea:focus-visible, button:focus-visible, a:focus-visible {
+textarea:focus-visible, input:focus-visible, button:focus-visible, a:focus-visible {
     outline: 3px solid var(--primary);
     outline-offset: 2px;
 }
@@ -73,7 +83,13 @@ button {
 }
 button:hover { background: var(--primary-hover); }
 
-.notice { padding: 0.75rem 1rem; border-radius: var(--radius); margin: 0 0 1.25rem; }
+.notice {
+    padding: 0.75rem 1rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    margin: 0 0 1.25rem;
+    background: var(--surface);
+}
 
 .card {
     background: var(--surface);

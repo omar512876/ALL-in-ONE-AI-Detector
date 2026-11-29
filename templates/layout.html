@@ -17,6 +17,9 @@
         </header>
 
         <main class="wrap">
+            {% for message in get_flashed_messages() %}
+                <div class="notice" role="status">{{ message }}</div>
+            {% endfor %}
             {% block main %}{% endblock %}
         </main>
 
