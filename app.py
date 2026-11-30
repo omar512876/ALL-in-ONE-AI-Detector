@@ -6,6 +6,7 @@ from flask import Flask, flash, render_template, redirect, abort, request, sessi
 import psycopg2
 
 from helpers import query, login_required, apology
+from result_summary import calculate_overall_score, pie_chart_label_positions
 from supabase_auth import SupabaseAuthError, auth_request
 from detectors.perplexity import Perplexity
 from detectors.bert_classifier import DistilBertDetector
@@ -166,7 +167,17 @@ def analyze():
         for detector in DETECTORS:
             results.append(detector.safe_analyze(input_text))
 
-        return render_template("results.html", text=input_text, results=results)
+        for result in results:
+            result["pie_labels"] = pie_chart_label_positions(result.get("score"))
+        overall_score, scored_detector_count = calculate_overall_score(results)
+        return render_template(
+            "results.html",
+            text=input_text,
+            results=results,
+            overall_score=overall_score,
+            overall_pie_labels=pie_chart_label_positions(overall_score),
+            scored_detector_count=scored_detector_count,
+        )
 
     return render_template("analyze.html")
 

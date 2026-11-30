@@ -2,22 +2,32 @@
 
 {% block title %}Register{% endblock %}
 
+{% block main_width %}site-main--auth{% endblock %}
+
 {% block main %}
-    <h1>Create an account</h1>
-    <form action="/register" method="post" class="analyze auth-form">
-        <label for="username">Username</label>
-        <input id="username" name="username" type="text" autocomplete="username" required>
+    <div class="page-heading">
+        <h1 class="page-title">Create an account</h1>
+    </div>
 
-        <label for="email">Email</label>
-        <input id="email" name="email" type="email" autocomplete="email" required>
-
-        <label for="password">Password</label>
-        <input id="password" name="password" type="password" autocomplete="new-password" required>
-
-        <label for="confirmation">Confirm password</label>
-        <input id="confirmation" name="confirmation" type="password" autocomplete="new-password" required>
-
-        <button type="submit">Register</button>
+    <form action="{{ url_for('register') }}" method="post" class="form-paper">
+        <div class="field-group">
+            <label for="username">Username</label>
+            <input id="username" name="username" type="text" autocomplete="username" value="{{ request.form.get('username', '') }}" required>
+        </div>
+        <div class="field-group">
+            <label for="email">Email</label>
+            <input id="email" name="email" type="email" autocomplete="email" value="{{ request.form.get('email', '') }}" required>
+        </div>
+        <div class="field-group">
+            <label for="password">Password</label>
+            <input id="password" name="password" type="password" autocomplete="new-password" required>
+        </div>
+        <div class="field-group">
+            <label for="confirmation">Confirm password</label>
+            <input id="confirmation" name="confirmation" type="password" autocomplete="new-password" required>
+        </div>
+        <button class="button button--full" type="submit">Register</button>
     </form>
-    <p class="lead">Already have an account? <a href="/login">Log in</a></p>
+
+    <p class="auth-switch">Already have an account? <a href="{{ url_for('login') }}">Log in</a></p>
 {% endblock %}

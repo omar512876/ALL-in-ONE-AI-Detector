@@ -2,16 +2,24 @@
 
 {% block title %}Log in{% endblock %}
 
+{% block main_width %}site-main--auth{% endblock %}
+
 {% block main %}
-    <h1>Log in</h1>
-    <form action="/login" method="post" class="analyze auth-form">
-        <label for="email">Email</label>
-        <input id="email" name="email" type="email" autocomplete="email" required>
+    <div class="page-heading">
+        <h1 class="page-title">Log in</h1>
+    </div>
 
-        <label for="password">Password</label>
-        <input id="password" name="password" type="password" autocomplete="current-password" required>
-
-        <button type="submit">Log in</button>
+    <form action="{{ url_for('login') }}" method="post" class="form-paper">
+        <div class="field-group">
+            <label for="email">Email</label>
+            <input id="email" name="email" type="email" autocomplete="email" required>
+        </div>
+        <div class="field-group">
+            <label for="password">Password</label>
+            <input id="password" name="password" type="password" autocomplete="current-password" required>
+        </div>
+        <button class="button" type="submit">Log in</button>
     </form>
-    <p class="lead">Need an account? <a href="/register">Register</a></p>
+
+    <p class="auth-switch">Need an account? <a href="{{ url_for('register') }}">Register</a></p>
 {% endblock %}

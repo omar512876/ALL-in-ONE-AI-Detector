@@ -1,21 +1,48 @@
 {% extends "layout.html" %}
-{% block main %}
-<h1>My classrooms</h1>
-<a href="/classrooms/add">Add classroom</a>
 
-{% if classrooms %}
-<table>
-  <tr><th>Name</th><th>Year</th><th>Students</th><th></th></tr>
-  {% for c in classrooms %}
-  <tr>
-    <td>{{ c.name }}</td>
-    <td>{{ c.school_year or "" }}</td>
-    <td>{{ c.student_count }}</td>
-    <td><a href="/classrooms/{{ c.id }}/students/add">Add students</a></td>
-  </tr>
-  {% endfor %}
-</table>
-{% else %}
-<p>No classrooms yet. Add your first one.</p>
-{% endif %}
+{% block title %}My classrooms{% endblock %}
+
+{% block main %}
+    <div class="page-heading page-heading--row">
+        <div>
+            <h1 class="page-title">My classrooms</h1>
+            <p class="lead">Keep your classes organized and ready for analysis.</p>
+        </div>
+        <a class="button" href="{{ url_for('add_classroom') }}">Add classroom</a>
+    </div>
+
+    {% if classrooms %}
+        <div class="table-paper">
+            <div class="table-scroll">
+                <table class="classroom-table">
+                    <thead>
+                        <tr>
+                            <th scope="col">Name</th>
+                            <th scope="col">Year</th>
+                            <th scope="col">Students</th>
+                            <th scope="col"><span class="visually-hidden">Actions</span></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for c in classrooms %}
+                            <tr>
+                                <th scope="row">{{ c.name }}</th>
+                                <td>{{ c.school_year or "-" }}</td>
+                                <td><span class="count-badge">{{ c.student_count }}</span></td>
+                                <td class="table-action">
+                                    <a class="button button--small button--secondary" href="{{ url_for('add_students', classroom_id=c.id) }}">Add students</a>
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    {% else %}
+        <section class="empty-state" aria-labelledby="empty-classrooms-title">
+            <h2 id="empty-classrooms-title">Your classroom list is ready to begin</h2>
+            <p class="muted">Add a classroom to organize students and start using the analysis tools.</p>
+            <a class="button" href="{{ url_for('add_classroom') }}">Create your first classroom</a>
+        </section>
+    {% endif %}
 {% endblock %}

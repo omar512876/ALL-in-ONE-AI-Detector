@@ -1,32 +1,47 @@
 <!DOCTYPE html>
 <html lang="en">
-    <head>
-        <meta charset="utf-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1">
-        <title>{% block title %}{% endblock %} | AI Detector</title>
-        <link rel="preconnect" href="https://fonts.googleapis.com">
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-        <link href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
-        <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
-    </head>
-    <body>
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="view-transition" content="same-origin">
+    <title>{% block title %}AI Detector{% endblock %} | AI Detector</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Kalam:wght@400;700&family=Patrick+Hand&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+</head>
+<body>
+    <div class="site-frame paper-grain">
         <header class="site-header">
-            <div class="wrap">
-                <a class="brand" href="/">ALL in ONE AI-detector</a>
+            <div class="site-header-inner">
+                <a class="brand" href="{{ url_for('dashboard') }}">ALL in ONE AI-detector</a>
+                <nav class="site-nav" aria-label="Primary navigation">
+                    {% if session.get("user_id") %}
+                        <a href="{{ url_for('dashboard') }}">Classrooms</a>
+                        <a href="{{ url_for('analyze') }}">Analyze</a>
+                        <a href="{{ url_for('logout') }}">Log out</a>
+                    {% else %}
+                        <a href="{{ url_for('login') }}">Log in</a>
+                        <a href="{{ url_for('register') }}">Register</a>
+                    {% endif %}
+                </nav>
             </div>
         </header>
 
-        <main class="wrap">
-            {% for message in get_flashed_messages() %}
-                <div class="notice" role="status">{{ message }}</div>
-            {% endfor %}
+        <main class="site-main {% block main_width %}{% endblock %}">
+            <div class="flash-stack">
+                {% for message in get_flashed_messages() %}
+                    <p class="notice" role="status">{{ message }}</p>
+                {% endfor %}
+            </div>
             {% block main %}{% endblock %}
         </main>
 
         <footer class="site-footer">
-            <div class="wrap">
+            <div class="site-footer-inner">
                 AI detectors make mistakes, especially on short text and on writing by non-native English speakers.
             </div>
         </footer>
-    </body>
+    </div>
+</body>
 </html>

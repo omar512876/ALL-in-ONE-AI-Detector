@@ -3,14 +3,17 @@
 {% block title %}Analyze{% endblock %}
 
 {% block main %}
-    <h1>Check Your Text</h1>
-    <p class="lead">Paste a passage. Each detector scores it separately</p>
+    <div class="page-heading">
+        <h1 class="page-title">Check your text</h1>
+        <p class="lead">Paste a passage. Each detector scores it separately.</p>
+    </div>
 
-    <form action="/analyze" method="post" class="analyze">
-        <label for="input_text">Text to analyze</label>
-        <textarea id="input_text" name="input_text" rows="10" maxlength="5000"
-                  placeholder="Paste up to 5,000 characters"></textarea>
-        <button type="submit">Analyze text</button>
+    <form action="{{ url_for('analyze') }}" method="post" class="form-paper analyze-form">
+        <div class="field-group">
+            <label for="input_text">Text to analyze</label>
+            <textarea id="input_text" name="input_text" rows="10" maxlength="5000" placeholder="Paste up to 5,000 characters" required></textarea>
+            <p class="field-hint">Maximum 5,000 characters. Short passages may produce less reliable results.</p>
+        </div>
+        <button class="button" type="submit">Analyze text</button>
     </form>
-
 {% endblock %}

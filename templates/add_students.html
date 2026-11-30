@@ -1,8 +1,22 @@
 {% extends "layout.html" %}
+
+{% block title %}Add students{% endblock %}
+
 {% block main %}
-<h1>Add students to {{ classroom.name }}</h1>
-<form method="post">
-  <textarea name="names" rows="10" placeholder="One student name per line" required></textarea>
-  <button type="submit">Add students</button>
-</form>
+    <a class="back-link" href="{{ url_for('dashboard') }}">Back to classrooms</a>
+    <div class="page-heading page-heading--left">
+        <h1 class="page-title">Add students to {{ classroom.name }}</h1>
+        <p class="lead">Enter one name per line. You can add more students later.</p>
+    </div>
+
+    <form action="{{ url_for('add_students', classroom_id=classroom.id) }}" method="post" class="form-paper">
+        <div class="field-group">
+            <label for="names">Student names</label>
+            <textarea id="names" name="names" rows="12" placeholder="One student name per line" required>{{ request.form.get('names', '') }}</textarea>
+        </div>
+        <div class="form-actions">
+            <a class="button button--secondary" href="{{ url_for('dashboard') }}">Cancel</a>
+            <button class="button" type="submit">Add students</button>
+        </div>
+    </form>
 {% endblock %}
