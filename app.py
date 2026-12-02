@@ -31,6 +31,12 @@ MAX_CHARS = 5000
 
 def auth_error_response(error, operation):
     code = error.code.lower()
+    app.logger.warning(
+        "Supabase Auth %s failed (code=%s, status=%s)",
+        operation,
+        code,
+        error.status,
+    )
     if code in ("not_configured", "invalid_configuration"):
         return apology(
             "Supabase Auth is not configured. Set SUPABASE_URL and "
@@ -39,6 +45,11 @@ def auth_error_response(error, operation):
         )
     if code == "connection_error":
         return apology("Could not reach Supabase Auth. Check your connection and try again.", 503)
+    if error.status == 429 or code in (
+        "over_request_rate_limit",
+        "over_email_send_rate_limit",
+    ):
+        return apology("Supabase rate limited this request. Wait a little and try again.", 429)
     if code == "email_not_confirmed":
         return apology("Confirm your email address before logging in.", 403)
     if code in ("invalid_credentials", "invalid_grant"):
@@ -50,6 +61,14 @@ def auth_error_response(error, operation):
         )
     if code == "weak_password":
         return apology("Choose a stronger password.", 400)
+    if error.status == 400:
+        if operation == "login":
+            return apology(
+                "Supabase rejected the login request. Check your email and password, "
+                "and confirm the email address for your account.",
+                403,
+            )
+        return apology("Supabase rejected the request. Check the entered details and try again.", 400)
     if operation == "register":
         return apology("Supabase could not create the account. Check Auth settings and try again.", 502)
     return apology("Supabase could not complete login. Check Auth settings and try again.", 502)
