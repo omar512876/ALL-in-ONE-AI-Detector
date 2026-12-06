@@ -44,7 +44,7 @@ class AnalyzeResultsTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         return response.get_data(as_text=True)
 
-    def test_route_averages_available_scores_and_places_pie_labels(self):
+    def test_route_averages_available_scores_and_explains_confidence(self):
         html = self.analyze(
             [
                 {"name": "Detector A", "score": 40, "error": None},
@@ -53,13 +53,14 @@ class AnalyzeResultsTests(unittest.TestCase):
             ]
         )
 
-        self.assertIn("Average across 2 available detectors", html)
-        self.assertIn("--score: 50.0%;", html)
-        self.assertIn('style="left: 80.0%; top: 50.0%;"', html)
-        self.assertIn('style="left: 20.0%; top: 50.0%;"', html)
+        self.assertIn("Mixed signals", html)
+        self.assertIn('<span class="verdict-number">50</span>', html)
+        self.assertIn("Only 2 of 3 detectors produced a score", html)
+        self.assertIn("Low confidence", html)
         self.assertIn("Unavailable: unavailable", html)
+        self.assertNotIn("Human", html)  # no fake "human" share
 
-    def test_route_ignores_invalid_scores_and_shows_unavailable_overall(self):
+    def test_route_ignores_invalid_scores_and_shows_no_result(self):
         html = self.analyze(
             [
                 {"name": "NaN", "score": math.nan, "error": None},
@@ -68,8 +69,16 @@ class AnalyzeResultsTests(unittest.TestCase):
             ]
         )
 
-        self.assertNotIn('class="pie-chart"', html)
-        self.assertIn("Overall result is unavailable.", html)
+        self.assertNotIn("verdict-number", html)
+        self.assertIn("None of the detectors could score this text", html)
+
+    def test_quick_check_page_says_nothing_is_saved(self):
+        client = project_app.app.test_client()
+        with client.session_transaction() as session:
+            session["user_id"] = 1
+        html = client.get("/analyze").get_data(as_text=True)
+        self.assertIn("Quick check", html)
+        self.assertIn("nothing you paste is saved", html.lower())
 
 
 if __name__ == "__main__":

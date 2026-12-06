@@ -13,7 +13,10 @@ MIN_TOKENS = 20
 class DistilBertDetector(Detector):
 
     def __init__(self):
-        super().__init__(name="DistilBert classifier")
+        super().__init__(
+            name="DistilBert classifier",
+            description="A trained model that estimates how closely the writing resembles AI-generated text.",
+        )
 
         detect_config = hf_hub_download(MODEL_NAME, "detector-config.json")
         with open(detect_config, encoding="utf-8") as f:

@@ -1,9 +1,11 @@
 class Detector:
     """Base class. Every detector returns the same result format."""
 
-    def __init__(self, name, source="Built-in"):
+    def __init__(self, name, source="Built-in", description=""):
         self.name = name
         self.source = source
+        # one plain-language sentence shown to teachers next to the score
+        self.description = description
 
     def analyze(self, text):
         """each detector go through this and return a self.result(score=...)"""
@@ -15,7 +17,8 @@ class Detector:
             "name": self.name,
             "source": self.source,
             "score": score,
-            "error": error}
+            "error": error,
+            "description": self.description}
 
     def safe_analyze(self, text):
         """RUN each detector analyze without crashing the app"""

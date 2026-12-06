@@ -18,7 +18,8 @@
                 <nav class="site-nav" aria-label="Primary navigation">
                     {% if session.get("user_id") %}
                         <a href="{{ url_for('dashboard') }}">Classrooms</a>
-                        <a href="{{ url_for('analyze') }}">Analyze</a>
+                        <a href="{{ url_for('assignments.index') }}">Assignments</a>
+                        <a href="{{ url_for('analyze') }}">Quick check</a>
                         <form action="{{ url_for('logout') }}" method="post">
                             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                             <button class="site-nav-link" type="submit">Log out</button>
@@ -46,5 +47,7 @@
             </div>
         </footer>
     </div>
+    <script src="{{ url_for('static', filename='js/forms.js') }}" defer></script>
+    {% block scripts %}{% endblock %}
 </body>
 </html>

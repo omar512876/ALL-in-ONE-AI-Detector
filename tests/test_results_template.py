@@ -26,63 +26,69 @@ app.add_url_rule(
 )
 
 
+def register_assignment_endpoints(flask_app):
+    flask_app.add_url_rule("/assignments", endpoint="assignments.index", view_func=lambda: "")
+    flask_app.add_url_rule("/assignments/new", endpoint="assignments.new", view_func=lambda: "")
+
+
+register_assignment_endpoints(app)
+
+
+def summary(**overrides):
+    base = {
+        "average": 75.0, "band": "high", "headline": "Strong AI-like signals",
+        "action": "Worth a closer look.", "confidence": "moderate", "reasons": [],
+        "detector_count": 2, "spread": 5.0, "agree": True, "words": 300,
+    }
+    base.update(overrides)
+    return base
+
+
 class ResultsTemplateTests(unittest.TestCase):
-    def test_renders_detector_pies_error_state_and_overall_pie(self):
-        labels = {
-            "ai": {"left": 70.0, "top": 30.0},
-            "human": {"left": 30.0, "top": 70.0},
-        }
+    def render(self, **context):
+        with app.test_request_context("/"):
+            return render_template("results.html", **context)
+
+    def test_renders_verdict_detector_rows_and_unavailable_state(self):
         results = [
-            {
-                "name": "Detector A",
-                "score": 75.0,
-                "error": None,
-                "pie_labels": labels,
-            },
-            {"name": "Detector B", "score": None, "error": "text too short", "pie_labels": None},
+            {"name": "Detector A", "description": "Explains A.", "score": 75.0, "error": None},
+            {"name": "Detector B", "description": "", "score": None, "error": "text too short"},
         ]
+        html = self.render(results=results, summary=summary())
 
-        with app.test_request_context("/"):
-            html = render_template(
-                "results.html",
-                results=results,
-                overall_score=75.0,
-                overall_pie_labels=labels,
-                scored_detector_count=1,
-            )
-
-        self.assertEqual(html.count('class="pie-chart"'), 2)
-        self.assertIn("Detector breakdown", html)
-        self.assertIn("Overall result", html)
+        self.assertIn("Strong AI-like signals", html)
+        self.assertIn('<span class="verdict-number">75</span>', html)
+        self.assertIn("Moderate confidence", html)
+        self.assertIn("Explains A.", html)
         self.assertIn("Unavailable: text too short", html)
-        self.assertIn("Average across 1 available detector", html)
-        self.assertIn("--score: 75.0%;", html)
-        self.assertEqual(html.count(">AI</span>"), 2)
-        self.assertEqual(html.count(">Human</span>"), 2)
-        self.assertRegex(
-            html,
-            re.compile(
-                r'<div\s+class="pie-chart-wrap"[^>]*>.*?'
-                r'<div class="pie-chart"[^>]*></div>.*?'
-                r'<span class="pie-chart-label pie-chart-label-ai"[^>]*>AI</span>.*?'
-                r'<span class="pie-chart-label pie-chart-label-human"[^>]*>Human</span>\s*</div>',
-                re.DOTALL,
-            ),
+        self.assertIn("not proof", html.lower())
+        self.assertNotIn("pie-chart", html)
+        self.assertNotIn("Human", html)
+
+    def test_low_confidence_lists_the_reasons(self):
+        html = self.render(
+            results=[],
+            summary=summary(confidence="low", reasons=["Short text (12 words).", "The detectors disagree by 40 points."]),
         )
-        self.assertIn("does not confirm human authorship", html)
-        self.assertLess(html.index("Detector breakdown"), html.index("Overall result"))
+        self.assertIn("Low confidence", html)
+        self.assertIn("Short text (12 words).", html)
+        self.assertIn("The detectors disagree by 40 points.", html)
 
-    def test_all_failed_detectors_show_no_overall_pie(self):
-        with app.test_request_context("/"):
-            html = render_template(
-                "results.html",
-                results=[{"name": "Detector A", "score": None, "error": "unavailable"}],
-                overall_score=None,
-                scored_detector_count=0,
-            )
+    def test_no_usable_score_shows_a_clear_message(self):
+        html = self.render(
+            results=[{"name": "A", "description": "", "score": None, "error": "boom"}],
+            summary=summary(average=None, band=None, headline=None, action=None, confidence=None),
+        )
+        self.assertIn("None of the detectors could score this text", html)
+        self.assertNotIn("verdict-number", html)
 
-        self.assertNotIn('class="pie-chart"', html)
-        self.assertIn("Overall result is unavailable.", html)
+    def test_score_bar_is_labelled_for_screen_readers(self):
+        html = self.render(
+            results=[{"name": "Detector A", "description": "", "score": 20.0, "error": None}],
+            summary=summary(average=20.0, band="low"),
+        )
+        self.assertIn('aria-label="Detector A: 20 out of 100"', html)
+        self.assertIn("score-bar-fill--low", html)
 
 
 if __name__ == "__main__":

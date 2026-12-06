@@ -34,6 +34,18 @@ def query(sql, params=None, fetch=True):
     finally:
         conn.close()
 
+def execute_many(statements):
+    """Run several (sql, params) statements in ONE transaction: all succeed or none do."""
+    conn = get_connection()
+    try:
+        with conn:
+            with conn.cursor() as cur:
+                for sql, params in statements:
+                    cur.execute(sql, params)
+    finally:
+        conn.close()
+
+
 def apology(message, code=400):
     """Render an apology message to the  user."""
 

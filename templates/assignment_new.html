@@ -1,0 +1,49 @@
+{% extends "layout.html" %}
+
+{% block title %}New assignment{% endblock %}
+
+{% block main %}
+    <a class="back-link" href="{{ url_for('assignments.index') }}">Back to assignments</a>
+    <div class="page-heading page-heading--left">
+        <h1 class="page-title">New assignment</h1>
+        <p class="lead">Name it, choose who it is for, then scan the work.</p>
+    </div>
+
+    {% if not classrooms %}
+        <section class="empty-state">
+            <h2>Add a classroom first</h2>
+            <p class="muted">Assignments are linked to the classrooms whose work you scan.</p>
+            <a class="button" href="{{ url_for('add_classroom') }}">Add classroom</a>
+        </section>
+    {% else %}
+        <form action="{{ url_for('assignments.new') }}" method="post" class="form-paper">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div class="field-group">
+                <label for="title">Assignment title</label>
+                <input id="title" name="title" type="text" maxlength="200" required value="{{ title }}"
+                       placeholder="e.g. Essay: climate change" autocomplete="off">
+            </div>
+
+            <fieldset class="field-group choice-group">
+                <legend>Classrooms</legend>
+                <label class="choice choice--all">
+                    <input type="checkbox" data-select-all="classrooms"> Select all
+                </label>
+                {% for c in classrooms %}
+                    <label class="choice">
+                        <input type="checkbox" name="classroom_ids" value="{{ c.id }}" data-group="classrooms"
+                               {% if c.id in picked %}checked{% endif %}>
+                        <span>{{ c.name }}{% if c.school_year %} <span class="muted">({{ c.school_year }})</span>{% endif %}</span>
+                        <span class="count-badge">{{ c.student_count }}</span>
+                    </label>
+                {% endfor %}
+                <p class="field-hint">You can leave out individual students later (for example, anyone absent).</p>
+            </fieldset>
+
+            <div class="form-actions">
+                <a class="button button--secondary" href="{{ url_for('assignments.index') }}">Cancel</a>
+                <button class="button" type="submit">Create assignment</button>
+            </div>
+        </form>
+    {% endif %}
+{% endblock %}

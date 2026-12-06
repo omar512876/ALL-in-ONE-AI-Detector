@@ -1,0 +1,105 @@
+{% extends "layout.html" %}
+{% from "_components.html" import band_pill, status_pill, how_to_read %}
+
+{% block title %}Report: {{ assignment.title }}{% endblock %}
+{% block main_width %}site-main--wide{% endblock %}
+
+{% block main %}
+    <a class="back-link" href="{{ url_for('assignments.detail', assignment_id=assignment.id) }}">Back to {{ assignment.title }}</a>
+    <div class="page-heading">
+        <h1 class="page-title">Report: {{ assignment.title }}</h1>
+        <p class="lead">A summary of the whole class, then each student. These are estimates, not proof of authorship.</p>
+    </div>
+
+    {% if stats.not_done %}
+        <p class="notice" role="status">
+            {{ stats.not_done }} student{{ 's' if stats.not_done != 1 }} still not analyzed.
+            <a href="{{ url_for('assignments.detail', assignment_id=assignment.id) }}">Finish capturing</a>
+        </p>
+    {% endif %}
+
+    <section class="card overall-summary" aria-labelledby="overall-title">
+        <h2 id="overall-title" class="section-title">Overall result</h2>
+        {% if stats.analyzed %}
+            <p class="overall-sentence">
+                <strong>{{ stats.analyzed }}</strong> of {{ stats.in_scope }} students analyzed.
+                <strong>{{ stats.high }}</strong> worth a closer look,
+                <strong>{{ stats.mid }}</strong> inconclusive,
+                <strong>{{ stats.low }}</strong> nothing stood out.
+            </p>
+            <div class="stack-bar" role="img"
+                 aria-label="{{ stats.high }} worth a closer look, {{ stats.mid }} inconclusive, {{ stats.low }} nothing stood out">
+                {% if stats.high %}<span class="stack-seg stack-seg--high" style="flex: {{ stats.high }}">{{ stats.high }}</span>{% endif %}
+                {% if stats.mid %}<span class="stack-seg stack-seg--mid" style="flex: {{ stats.mid }}">{{ stats.mid }}</span>{% endif %}
+                {% if stats.low %}<span class="stack-seg stack-seg--low" style="flex: {{ stats.low }}">{{ stats.low }}</span>{% endif %}
+            </div>
+            <ul class="legend-inline" aria-hidden="true">
+                <li><span class="dot dot--high"></span>Worth a closer look</li>
+                <li><span class="dot dot--mid"></span>Inconclusive</li>
+                <li><span class="dot dot--low"></span>Nothing stood out</li>
+            </ul>
+            <p class="muted">Class average AI-likeness: {{ stats.average|round|int }}/100. Look at individual students rather than this average.
+                {% if stats.excluded %}{{ stats.excluded }} excluded student{{ 's' if stats.excluded != 1 }} not counted.{% endif %}</p>
+        {% else %}
+            <p class="muted">Nothing has been analyzed yet.</p>
+        {% endif %}
+    </section>
+
+    {% if flagged %}
+        <section class="results-section" aria-labelledby="flagged-title">
+            <h2 id="flagged-title" class="section-title">Worth a closer look</h2>
+            <ul class="flag-list">
+                {% for s in flagged|sort(attribute='overall_score', reverse=True) %}
+                    <li class="card flag-item">
+                        <div>
+                            <strong>{{ s.student_name }}</strong>
+                            <span class="muted">{{ s.classroom_name }} · {{ s.overall_score|round|int }}/100 · {{ 'low' if s.confidence == 'low' else 'moderate' }} confidence</span>
+                        </div>
+                        <a class="button button--small" href="{{ url_for('assignments.student_report', assignment_id=assignment.id, student_id=s.student_id) }}">Open report</a>
+                    </li>
+                {% endfor %}
+            </ul>
+        </section>
+    {% endif %}
+
+    {% for c in classrooms %}
+        <section class="results-section" aria-labelledby="class-{{ c.id }}">
+            <h2 id="class-{{ c.id }}" class="section-title">{{ c.name }}
+                <span class="muted section-note">{{ c.analyzed }} of {{ c.total }} analyzed{% if c.high %} · {{ c.high }} to look at{% endif %}</span>
+            </h2>
+            <div class="table-paper"><div class="table-scroll">
+                <table class="classroom-table">
+                    <thead><tr>
+                        <th scope="col">Student</th>
+                        <th scope="col">Result</th>
+                        <th scope="col">Score</th>
+                        <th scope="col">Confidence</th>
+                        <th scope="col">Words</th>
+                        <th scope="col"><span class="visually-hidden">Actions</span></th>
+                    </tr></thead>
+                    <tbody>
+                    {% for s in c.students %}
+                        <tr class="{{ 'row-muted' if s.status == 'excluded' }}">
+                            <th scope="row">{{ s.student_name }}</th>
+                            {% if s.status == 'analyzed' %}
+                                <td>{{ band_pill(s.band) }}</td>
+                                <td>{{ s.overall_score|round|int }}/100</td>
+                                <td>{{ 'Low' if s.confidence == 'low' else 'Moderate' }}</td>
+                                <td>{{ s.word_count }}</td>
+                                <td class="table-action"><a class="button button--small button--secondary" href="{{ url_for('assignments.student_report', assignment_id=assignment.id, student_id=s.student_id) }}">Details</a></td>
+                            {% else %}
+                                <td colspan="4">{{ status_pill(s.status) }}</td>
+                                <td class="table-action">
+                                    {% if s.status != 'excluded' %}<a class="button button--small button--secondary" href="{{ url_for('assignments.capture', assignment_id=assignment.id, student_id=s.student_id) }}">Scan</a>{% endif %}
+                                </td>
+                            {% endif %}
+                        </tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div></div>
+        </section>
+    {% endfor %}
+
+    {{ how_to_read() }}
+{% endblock %}

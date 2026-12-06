@@ -1,6 +1,5 @@
 import os
 import re
-import math
 import uuid
 from dotenv import load_dotenv
 
@@ -9,6 +8,8 @@ from flask_wtf.csrf import CSRFProtect
 import psycopg2
 
 from helpers import query, login_required, apology, auth_error_response
+import scoring
+from assignments import bp as assignments_bp
 from supabase_auth import SupabaseAuthError, auth_request
 from detectors.perplexity import Perplexity
 from detectors.bert_classifier import DistilBertDetector
@@ -27,6 +28,8 @@ app.secret_key = secret_key
 app.config["DEBUG"] = False
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+# Photo uploads: several phone photos per request, each checked again in images.py
+app.config["MAX_CONTENT_LENGTH"] = 60 * 1024 * 1024
 CSRFProtect(app)
 
 # Pragmatic email pattern: local part, "@", domain with at least one dot
@@ -34,7 +37,28 @@ EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Z
 SUPABASE_AUTH_PASSWORD_MARKER = "!supabase-auth-managed!"
 
 DETECTORS = [Perplexity(), DistilBertDetector()]
+app.config["DETECTORS"] = DETECTORS  # used by the assignments blueprint
+app.register_blueprint(assignments_bp)
 MAX_CHARS = 5000
+MAX_STUDENTS_PER_BATCH = 200
+MAX_NAME_LENGTH = 100
+
+
+@app.errorhandler(413)
+def too_large(_error):
+    return apology("That upload is too large. Send fewer or smaller photos at a time.", 413)
+
+
+def parse_names(raw):
+    """One name per line -> cleaned, de-duplicated (case-insensitive) list."""
+    seen, names = set(), []
+    for line in (raw or "").splitlines():
+        name = " ".join(line.split())
+        key = name.casefold()
+        if name and key not in seen:
+            seen.add(key)
+            names.append(name)
+    return names
 
 
 def get_or_create_teacher_id(user):
@@ -119,21 +143,40 @@ def add_students(classroom_id):
     classroom = get_owned_classroom_or_404(classroom_id)
 
     if request.method == "POST":
-        raw = request.form.get("names", "")
-        names = [n.strip() for n in raw.splitlines() if n.strip()]
+        names = parse_names(request.form.get("names", ""))
 
+        error = None
         if not names:
-            flash("Enter at least one student name.")
+            error = "Enter at least one student name."
+        elif len(names) > MAX_STUDENTS_PER_BATCH:
+            error = f"Add at most {MAX_STUDENTS_PER_BATCH} students at a time."
+        elif any(len(n) > MAX_NAME_LENGTH for n in names):
+            error = f"Each name can be at most {MAX_NAME_LENGTH} characters."
+        if error:
+            flash(error)
             return render_template("add_students.html", classroom=classroom), 400
 
-        placeholders = ", ".join(["(%s, %s)"] * len(names))
-        params = [value for n in names for value in (classroom_id, n)]
+        existing = {
+            row["name"].casefold()
+            for row in query("SELECT name FROM students WHERE classroom_id = %s", (classroom_id,))
+        }
+        new_names = [n for n in names if n.casefold() not in existing]
+        skipped = len(names) - len(new_names)
+        if not new_names:
+            flash("Everyone on that list is already in this classroom.")
+            return render_template("add_students.html", classroom=classroom), 400
+
+        placeholders = ", ".join(["(%s, %s)"] * len(new_names))
+        params = [value for n in new_names for value in (classroom_id, n)]
         query(
             f"INSERT INTO students (classroom_id, name) VALUES {placeholders}",
             params,
             fetch=False,
         )
-        flash(f"Added {len(names)} student(s).")
+        message = f"Added {len(new_names)} student{'s' if len(new_names) != 1 else ''} to {classroom['name']}."
+        if skipped:
+            message += f" Skipped {skipped} already in the class."
+        flash(message)
         return redirect("/")
 
     return render_template("add_students.html", classroom=classroom)
@@ -142,60 +185,17 @@ def add_students(classroom_id):
 @app.route("/analyze", methods=["GET", "POST"])
 @login_required
 def analyze():
+    """Quick check. Standalone: nothing is saved and nothing is tied to a classroom or student."""
     if request.method == "POST":
-        # get and check user input
         input_text = (request.form.get("input_text") or "").strip()
         if not input_text:
             return apology("please provide a text first")
         if len(input_text) > MAX_CHARS:
             return apology(f"Maximum characters allowed is {MAX_CHARS}")
 
-        # analyzing process
-        results = []
-        for detector in DETECTORS:
-            results.append(detector.safe_analyze(input_text))
-
-        def score_is_usable(score):
-            return (
-                not isinstance(score, bool)
-                and isinstance(score, (int, float))
-                and 0 <= score <= 100
-                and math.isfinite(score)
-            )
-
-        def pie_labels(score):
-            def position(angle_degrees):
-                angle = math.radians(angle_degrees)
-                return {
-                    "left": round(50 + 30 * math.sin(angle), 1),
-                    "top": round(50 - 30 * math.cos(angle), 1),
-                }
-
-            return {
-                "ai": position(float(score) * 1.8),
-                "human": position(180 + float(score) * 1.8),
-            }
-
-        scores = []
-        for result in results:
-            score = result.get("score")
-            if result.get("error") or not score_is_usable(score):
-                result["pie_labels"] = None
-                continue
-            result["pie_labels"] = pie_labels(score)
-            scores.append(float(score))
-
-        scored_detector_count = len(scores)
-        overall_score = round(sum(scores) / scored_detector_count, 1) if scores else None
-        overall_pie_labels = pie_labels(overall_score) if overall_score is not None else None
-        return render_template(
-            "results.html",
-            text=input_text,
-            results=results,
-            overall_score=overall_score,
-            overall_pie_labels=overall_pie_labels,
-            scored_detector_count=scored_detector_count,
-        )
+        results, truncated = scoring.run_detectors(DETECTORS, input_text)
+        summary = scoring.summarize(results, input_text, truncated=truncated)
+        return render_template("results.html", text=input_text, results=results, summary=summary)
 
     return render_template("analyze.html")
 
