@@ -1,0 +1,43 @@
+import unittest
+from pathlib import Path
+
+from flask import Flask
+
+from helpers import auth_error_response
+from supabase_auth import SupabaseAuthError
+
+
+ROOT = Path(__file__).resolve().parents[1]
+app = Flask(__name__, template_folder=str(ROOT / "templates"))
+app.add_url_rule("/", endpoint="dashboard", view_func=lambda: "")
+app.add_url_rule("/login", endpoint="login", view_func=lambda: "")
+app.add_url_rule("/register", endpoint="register", view_func=lambda: "")
+
+
+class AuthErrorResponseTests(unittest.TestCase):
+    def response(self, error, operation="login"):
+        with app.test_request_context("/login"):
+            return auth_error_response(error, operation)
+
+    def test_unconfirmed_email_gets_confirmation_guidance(self):
+        body, status = self.response(SupabaseAuthError("email_not_confirmed", 400))
+
+        self.assertEqual(status, 403)
+        self.assertIn("Confirm your email address", body)
+
+    def test_login_rejection_explains_legacy_account_registration(self):
+        body, status = self.response(SupabaseAuthError("request_rejected", 400))
+
+        self.assertEqual(status, 403)
+        self.assertIn("register again with", body)
+        self.assertIn("the same email", body)
+
+    def test_unconfigured_auth_returns_service_unavailable(self):
+        body, status = self.response(SupabaseAuthError("not_configured"), "register")
+
+        self.assertEqual(status, 503)
+        self.assertIn("Supabase Auth is not configured", body)
+
+
+if __name__ == "__main__":
+    unittest.main()

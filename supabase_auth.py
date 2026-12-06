@@ -12,6 +12,26 @@ class SupabaseAuthError(Exception):
         self.status = status
 
 
+def _error_code(error_body):
+    code = (
+        error_body.get("code")
+        or error_body.get("error_code")
+        or error_body.get("error")
+    )
+    if isinstance(code, str):
+        return code
+
+    message = error_body.get("msg") or error_body.get("message")
+    if isinstance(message, str):
+        normalized = message.strip().lower()
+        if normalized == "email not confirmed":
+            return "email_not_confirmed"
+        if normalized == "invalid login credentials":
+            return "invalid_credentials"
+
+    return "request_rejected"
+
+
 def auth_request(endpoint, payload):
     base_url = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
     anon_key = (
@@ -62,13 +82,7 @@ def auth_request(endpoint, payload):
             error_body = {}
         if not isinstance(error_body, dict):
             error_body = {}
-        code = (
-            error_body.get("code")
-            or error_body.get("error_code")
-            or error_body.get("error")
-        )
-        if not isinstance(code, str):
-            code = "request_rejected"
+        code = _error_code(error_body)
         raise SupabaseAuthError(code, error.code) from None
     except (URLError, TimeoutError):
         raise SupabaseAuthError("connection_error") from None

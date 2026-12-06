@@ -1,12 +1,12 @@
 import os
 import re
+import math
 from dotenv import load_dotenv
 
 from flask import Flask, flash, render_template, redirect, abort, request, session
 import psycopg2
 
-from helpers import query, login_required, apology
-from result_summary import calculate_overall_score, pie_chart_label_positions
+from helpers import query, login_required, apology, auth_error_response
 from supabase_auth import SupabaseAuthError, auth_request
 from detectors.perplexity import Perplexity
 from detectors.bert_classifier import DistilBertDetector
@@ -27,51 +27,6 @@ SUPABASE_AUTH_PASSWORD_MARKER = "!supabase-auth-managed!"
 
 DETECTORS = [Perplexity(), DistilBertDetector()]
 MAX_CHARS = 5000
-
-
-def auth_error_response(error, operation):
-    code = error.code.lower()
-    app.logger.warning(
-        "Supabase Auth %s failed (code=%s, status=%s)",
-        operation,
-        code,
-        error.status,
-    )
-    if code in ("not_configured", "invalid_configuration"):
-        return apology(
-            "Supabase Auth is not configured. Set SUPABASE_URL and "
-            "SUPABASE_ANON_KEY (or SUPABASE_PUBLISHABLE_KEY) in your local .env file.",
-            503,
-        )
-    if code == "connection_error":
-        return apology("Could not reach Supabase Auth. Check your connection and try again.", 503)
-    if error.status == 429 or code in (
-        "over_request_rate_limit",
-        "over_email_send_rate_limit",
-    ):
-        return apology("Supabase rate limited this request. Wait a little and try again.", 429)
-    if code == "email_not_confirmed":
-        return apology("Confirm your email address before logging in.", 403)
-    if code in ("invalid_credentials", "invalid_grant"):
-        return apology("Invalid email or password.", 403)
-    if code in ("user_already_exists", "user_already_registered", "email_exists"):
-        return apology(
-            "An account may already exist for that email. Log in or reset its password.",
-            400,
-        )
-    if code == "weak_password":
-        return apology("Choose a stronger password.", 400)
-    if error.status == 400:
-        if operation == "login":
-            return apology(
-                "Supabase rejected the login request. Check your email and password, "
-                "and confirm the email address for your account.",
-                403,
-            )
-        return apology("Supabase rejected the request. Check the entered details and try again.", 400)
-    if operation == "register":
-        return apology("Supabase could not create the account. Check Auth settings and try again.", 502)
-    return apology("Supabase could not complete login. Check Auth settings and try again.", 502)
 
 
 def get_or_create_teacher_id(user):
@@ -186,15 +141,45 @@ def analyze():
         for detector in DETECTORS:
             results.append(detector.safe_analyze(input_text))
 
+        def score_is_usable(score):
+            return (
+                not isinstance(score, bool)
+                and isinstance(score, (int, float))
+                and 0 <= score <= 100
+                and math.isfinite(score)
+            )
+
+        def pie_labels(score):
+            def position(angle_degrees):
+                angle = math.radians(angle_degrees)
+                return {
+                    "left": round(50 + 30 * math.sin(angle), 1),
+                    "top": round(50 - 30 * math.cos(angle), 1),
+                }
+
+            return {
+                "ai": position(float(score) * 1.8),
+                "human": position(180 + float(score) * 1.8),
+            }
+
+        scores = []
         for result in results:
-            result["pie_labels"] = pie_chart_label_positions(result.get("score"))
-        overall_score, scored_detector_count = calculate_overall_score(results)
+            score = result.get("score")
+            if result.get("error") or not score_is_usable(score):
+                result["pie_labels"] = None
+                continue
+            result["pie_labels"] = pie_labels(score)
+            scores.append(float(score))
+
+        scored_detector_count = len(scores)
+        overall_score = round(sum(scores) / scored_detector_count, 1) if scores else None
+        overall_pie_labels = pie_labels(overall_score) if overall_score is not None else None
         return render_template(
             "results.html",
             text=input_text,
             results=results,
             overall_score=overall_score,
-            overall_pie_labels=pie_chart_label_positions(overall_score),
+            overall_pie_labels=overall_pie_labels,
             scored_detector_count=scored_detector_count,
         )
 
@@ -264,7 +249,10 @@ def login():
 
         user = response.get("user")
         if not response.get("access_token") or not isinstance(user, dict):
-            return apology("Invalid email or password.", 403)
+            return auth_error_response(
+                SupabaseAuthError("invalid_credentials"),
+                "login",
+            )
 
         try:
             teacher_id = get_or_create_teacher_id(user)

@@ -4,9 +4,6 @@ from pathlib import Path
 
 from flask import Flask, render_template
 
-from result_summary import pie_chart_label_positions
-
-
 ROOT = Path(__file__).resolve().parents[1]
 app = Flask(
     __name__,
@@ -31,14 +28,18 @@ app.add_url_rule(
 
 class ResultsTemplateTests(unittest.TestCase):
     def test_renders_detector_pies_error_state_and_overall_pie(self):
+        labels = {
+            "ai": {"left": 70.0, "top": 30.0},
+            "human": {"left": 30.0, "top": 70.0},
+        }
         results = [
             {
                 "name": "Detector A",
                 "score": 75.0,
                 "error": None,
-                "pie_labels": pie_chart_label_positions(75.0),
+                "pie_labels": labels,
             },
-            {"name": "Detector B", "score": None, "error": "text too short"},
+            {"name": "Detector B", "score": None, "error": "text too short", "pie_labels": None},
         ]
 
         with app.test_request_context("/"):
@@ -46,7 +47,7 @@ class ResultsTemplateTests(unittest.TestCase):
                 "results.html",
                 results=results,
                 overall_score=75.0,
-                overall_pie_labels=pie_chart_label_positions(75.0),
+                overall_pie_labels=labels,
                 scored_detector_count=1,
             )
 

@@ -20,7 +20,7 @@
 
         <div class="detector-chart-grid">
             {% for r in results %}
-                {% if r.error or r.score is none %}
+                {% if r.error or r.pie_labels is none %}
                     <article class="card detector-result">
                         <h3 class="card-title">{{ r.name }}</h3>
                         <p class="muted">Unavailable{% if r.error %}: {{ r.error }}{% endif %}</p>

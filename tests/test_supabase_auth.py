@@ -62,6 +62,51 @@ class SupabaseAuthTests(unittest.TestCase):
         self.assertEqual(raised.exception.code, "invalid_credentials")
         self.assertNotIn("do-not-log", str(raised.exception))
 
+    @patch.dict(
+        os.environ,
+        {
+            "SUPABASE_URL": "https://example.supabase.co",
+            "SUPABASE_ANON_KEY": "public-test-key",
+        },
+    )
+    @patch("supabase_auth.urlopen")
+    def test_auth_http_error_maps_message_only_email_confirmation(self, urlopen):
+        urlopen.side_effect = HTTPError(
+            "https://example.supabase.co/auth/v1/token",
+            400,
+            "Bad Request",
+            None,
+            io.BytesIO(b'{"msg":"Email not confirmed"}'),
+        )
+
+        with self.assertRaises(SupabaseAuthError) as raised:
+            auth_request("token?grant_type=password", {"email": "teacher@example.com"})
+
+        self.assertEqual(raised.exception.code, "email_not_confirmed")
+        self.assertEqual(raised.exception.status, 400)
+
+    @patch.dict(
+        os.environ,
+        {
+            "SUPABASE_URL": "https://example.supabase.co",
+            "SUPABASE_ANON_KEY": "public-test-key",
+        },
+    )
+    @patch("supabase_auth.urlopen")
+    def test_auth_http_error_maps_message_only_invalid_credentials(self, urlopen):
+        urlopen.side_effect = HTTPError(
+            "https://example.supabase.co/auth/v1/token",
+            400,
+            "Bad Request",
+            None,
+            io.BytesIO(b'{"message":"Invalid login credentials"}'),
+        )
+
+        with self.assertRaises(SupabaseAuthError) as raised:
+            auth_request("token?grant_type=password", {"email": "teacher@example.com"})
+
+        self.assertEqual(raised.exception.code, "invalid_credentials")
+
 
 if __name__ == "__main__":
     unittest.main()
