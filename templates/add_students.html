@@ -6,14 +6,18 @@
     <a class="back-link" href="{{ url_for('dashboard') }}">Back to classrooms</a>
     <div class="page-heading page-heading--left">
         <h1 class="page-title">Add students to {{ classroom.name }}</h1>
-        <p class="lead">Enter one name per line. You can add more students later.</p>
+        <p class="lead">Type a name and press Enter for the next student. The box grows as you go.</p>
     </div>
 
     <form action="{{ url_for('add_students', classroom_id=classroom.id) }}" method="post" class="form-paper">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <div class="field-group">
             <label for="names">Student names</label>
-            <textarea id="names" name="names" rows="12" placeholder="One student name per line" required>{{ request.form.get('names', '') }}</textarea>
+            <textarea id="names" name="names" class="autogrow" rows="1" required autofocus
+                      autocomplete="off" spellcheck="false"
+                      data-autogrow data-count-target="names-count" data-count-unit="student"
+                      placeholder="Type a name, then press Enter">{{ request.form.get('names', '') }}</textarea>
+            <p class="field-hint"><span id="names-count" aria-live="polite">0 students</span> · one name per line, up to 200 at once. Names already in the class are skipped.</p>
         </div>
         <div class="form-actions">
             <a class="button button--secondary" href="{{ url_for('dashboard') }}">Cancel</a>

@@ -1,0 +1,85 @@
+{% extends "layout.html" %}
+{% from "_components.html" import status_pill %}
+
+{% block title %}Scan {{ sub.student_name }}{% endblock %}
+
+{% block main %}
+    <a class="back-link" href="{{ url_for('assignments.detail', assignment_id=sub.assignment_id) }}">Back to {{ sub.assignment_title }}</a>
+    <div class="page-heading page-heading--left">
+        <h1 class="page-title">{{ sub.student_name }}</h1>
+        <p class="lead">{{ sub.classroom_name }} · {{ status_pill(sub.status) }}</p>
+    </div>
+
+    {% if sub.status == 'excluded' %}
+        <section class="empty-state">
+            <h2>Excluded from this assignment</h2>
+            <p class="muted">This student's work will not be scanned or analyzed.</p>
+            <form action="{{ url_for('assignments.set_status', assignment_id=sub.assignment_id, student_id=sub.student_id) }}" method="post">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button class="button" name="action" value="include" type="submit">Include again</button>
+            </form>
+        </section>
+    {% else %}
+        {% if sub.status == 'failed' and sub.error %}
+            <p class="notice" role="alert">Last attempt failed: {{ sub.error }}</p>
+        {% endif %}
+
+        <form action="{{ url_for('assignments.capture', assignment_id=sub.assignment_id, student_id=sub.student_id) }}"
+              method="post" enctype="multipart/form-data" class="form-paper">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="action" value="upload">
+            <div class="field-group">
+                <label for="camera">Take a photo</label>
+                <input id="camera" type="file" name="photos" accept="image/*" capture="environment">
+                <p class="field-hint">Lay the page flat in good light and fill the frame. Repeat for each page.</p>
+            </div>
+            <div class="field-group">
+                <label for="gallery">Or choose photos from this device</label>
+                <input id="gallery" type="file" name="photos" accept="image/jpeg,image/png,image/webp" multiple>
+                <p class="field-hint">Up to {{ max_pages }} pages per student, 12 MB each. Pages are read in the order you add them.</p>
+            </div>
+            <div class="form-actions">
+                <button class="button button--secondary" type="submit" name="then" value="stay">Save photos</button>
+                <button class="button" type="submit" name="then" value="next">Save &amp; next student</button>
+            </div>
+        </form>
+
+        {% if pages %}
+            <section class="results-section" aria-labelledby="pages-title">
+                <h2 id="pages-title" class="section-title">Pages saved ({{ pages|length }})</h2>
+                <ul class="page-grid">
+                    {% for p in pages %}
+                        <li class="card page-thumb">
+                            <a href="{{ url_for('assignments.page_image', assignment_id=sub.assignment_id, student_id=sub.student_id, page_id=p.id) }}" target="_blank" rel="noopener">
+                                <img src="{{ url_for('assignments.page_image', assignment_id=sub.assignment_id, student_id=sub.student_id, page_id=p.id) }}"
+                                     alt="Page {{ loop.index }} of {{ sub.student_name }}'s work" loading="lazy">
+                            </a>
+                            <form action="{{ url_for('assignments.delete_page', assignment_id=sub.assignment_id, student_id=sub.student_id, page_id=p.id) }}" method="post">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <button class="button button--small button--secondary" type="submit">Remove page {{ loop.index }}</button>
+                            </form>
+                        </li>
+                    {% endfor %}
+                </ul>
+            </section>
+        {% endif %}
+
+        <details class="card how-to-read" {% if manual_text %}open{% endif %}>
+            <summary>No photo? Type or paste the text instead</summary>
+            <form action="{{ url_for('assignments.capture', assignment_id=sub.assignment_id, student_id=sub.student_id) }}" method="post" class="form-paper">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="action" value="text">
+                <div class="field-group">
+                    <label for="manual_text">Student's text</label>
+                    <textarea id="manual_text" name="manual_text" rows="8" maxlength="20000">{{ manual_text }}</textarea>
+                </div>
+                <div class="form-actions"><button class="button" type="submit">Save text</button></div>
+            </form>
+        </details>
+
+        <form action="{{ url_for('assignments.set_status', assignment_id=sub.assignment_id, student_id=sub.student_id) }}" method="post" class="inline-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="link-button" name="action" value="exclude" type="submit">Exclude this student (for example, absent)</button>
+        </form>
+    {% endif %}
+{% endblock %}

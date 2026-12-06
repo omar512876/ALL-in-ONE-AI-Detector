@@ -8,7 +8,10 @@
             <h1 class="page-title">My classrooms</h1>
             <p class="lead">Keep your classes organized and ready for analysis.</p>
         </div>
-        <a class="button" href="{{ url_for('add_classroom') }}">Add classroom</a>
+        <div class="heading-actions">
+            <a class="button button--secondary" href="{{ url_for('assignments.new') }}">New assignment</a>
+            <a class="button" href="{{ url_for('add_classroom') }}">Add classroom</a>
+        </div>
     </div>
 
     {% if classrooms %}

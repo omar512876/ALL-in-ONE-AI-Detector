@@ -1,20 +1,22 @@
 {% extends "layout.html" %}
 
-{% block title %}Analyze{% endblock %}
+{% block title %}Quick check{% endblock %}
 
 {% block main %}
     <div class="page-heading">
-        <h1 class="page-title">Check your text</h1>
-        <p class="lead">Paste a passage. Each detector scores it separately.</p>
+        <h1 class="page-title">Quick check</h1>
+        <p class="lead">Paste any passage you want to verify. It is not tied to a classroom or student, and nothing you paste is saved.</p>
     </div>
 
     <form action="{{ url_for('analyze') }}" method="post" class="form-paper analyze-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <div class="field-group">
-            <label for="input_text">Text to analyze</label>
-            <textarea id="input_text" name="input_text" rows="10" maxlength="5000" placeholder="Paste up to 5,000 characters" required></textarea>
-            <p class="field-hint">Maximum 5,000 characters. Short passages may produce less reliable results.</p>
+            <label for="input_text">Text to check</label>
+            <textarea id="input_text" name="input_text" rows="10" maxlength="5000" required
+                      data-count-target="word-count" data-count-mode="words" data-count-unit="word" data-count-min="150"
+                      placeholder="Paste up to 5,000 characters"></textarea>
+            <p class="field-hint"><span id="word-count" aria-live="polite">0 words</span> · 150+ words give a steadier reading. English only.</p>
         </div>
-        <button class="button" type="submit">Analyze text</button>
+        <button class="button" type="submit">Check text</button>
     </form>
 {% endblock %}

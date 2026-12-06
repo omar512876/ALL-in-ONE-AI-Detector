@@ -1,0 +1,82 @@
+{% extends "layout.html" %}
+{% from "_components.html" import verdict, detector_rows, how_to_read, band_pill %}
+
+{% block title %}{{ sub.student_name }} · {{ sub.assignment_title }}{% endblock %}
+{% block main_width %}site-main--wide{% endblock %}
+
+{% block main %}
+    <a class="back-link" href="{{ url_for('assignments.report', assignment_id=sub.assignment_id) }}">Back to class report</a>
+    <div class="page-heading">
+        <h1 class="page-title">{{ sub.student_name }}</h1>
+        <p class="lead">{{ sub.classroom_name }} · {{ sub.assignment_title }}</p>
+    </div>
+
+    {{ verdict(summary) }}
+
+    {% if summary.band == 'high' %}
+        <section class="card next-steps" aria-labelledby="next-title">
+            <h2 id="next-title" class="section-title">Suggested next steps</h2>
+            <ol>
+                <li>Check the transcript below for reading mistakes and correct them.</li>
+                <li>Compare with this student's earlier work (below) and their usual writing style.</li>
+                <li>Talk with the student about how they wrote it before drawing any conclusion.</li>
+            </ol>
+        </section>
+    {% endif %}
+
+    {{ detector_rows(results) }}
+
+    {% if history %}
+        <section class="results-section" aria-labelledby="history-title">
+            <h2 id="history-title" class="section-title">This student's other assignments</h2>
+            <div class="table-paper"><div class="table-scroll">
+                <table class="classroom-table">
+                    <thead><tr><th scope="col">Assignment</th><th scope="col">Result</th><th scope="col">Score</th></tr></thead>
+                    <tbody>
+                    {% for h in history %}
+                        <tr><th scope="row">{{ h.title }}</th><td>{{ band_pill(h.band) }}</td><td>{{ h.overall_score|round|int }}/100</td></tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div></div>
+            <p class="field-hint">A student's usual range is more telling than any single score.</p>
+        </section>
+    {% endif %}
+
+    <section class="results-section" aria-labelledby="transcript-title">
+        <h2 id="transcript-title" class="section-title">Text that was analyzed</h2>
+        {% if sub.text_source == 'ocr' %}
+            <p class="muted">Read from the photos{% if sub.ocr_confidence is not none %} (reading quality about {{ sub.ocr_confidence|round|int }}%){% endif %}.
+                Fix any mistakes and re-analyze: misread words change the result.</p>
+        {% else %}
+            <p class="muted">Typed or edited by you.</p>
+        {% endif %}
+        <form action="{{ url_for('assignments.save_transcript', assignment_id=sub.assignment_id, student_id=sub.student_id) }}" method="post" class="form-paper">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div class="field-group">
+                <label for="text">Transcript</label>
+                <textarea id="text" name="text" rows="12" maxlength="{{ max_chars }}"
+                          data-count-target="word-count" data-count-mode="words" data-count-unit="word" data-count-min="150">{{ sub.ocr_text }}</textarea>
+                <p class="field-hint"><span id="word-count" aria-live="polite">0 words</span></p>
+            </div>
+            <div class="form-actions"><button class="button" type="submit">Save changes and re-analyze</button></div>
+        </form>
+    </section>
+
+    {% if pages %}
+        <section class="results-section" aria-labelledby="pages-title">
+            <h2 id="pages-title" class="section-title">Photos</h2>
+            <ul class="page-grid">
+                {% for p in pages %}
+                    <li class="card page-thumb">
+                        <a href="{{ url_for('assignments.page_image', assignment_id=sub.assignment_id, student_id=sub.student_id, page_id=p.id) }}" target="_blank" rel="noopener">
+                            <img src="{{ url_for('assignments.page_image', assignment_id=sub.assignment_id, student_id=sub.student_id, page_id=p.id) }}" alt="Page {{ loop.index }}" loading="lazy">
+                        </a>
+                    </li>
+                {% endfor %}
+            </ul>
+        </section>
+    {% endif %}
+
+    {{ how_to_read() }}
+{% endblock %}

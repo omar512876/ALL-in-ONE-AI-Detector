@@ -1,90 +1,21 @@
 {% extends "layout.html" %}
+{% from "_components.html" import verdict, detector_rows, how_to_read %}
 
-{% block title %}Results{% endblock %}
+{% block title %}Result{% endblock %}
 
 {% block main_width %}site-main--wide{% endblock %}
 
 {% block main %}
     <div class="page-heading">
-        <h1 class="page-title">Results</h1>
-        <p class="lead">Each detector scored your text separately.</p>
+        <h1 class="page-title">Quick check result</h1>
+        <p class="lead">An estimate to help you decide what to look at next. This is not proof of authorship, and nothing was saved.</p>
     </div>
 
-    <section class="results-section" aria-labelledby="detector-results-title">
-        <h2 id="detector-results-title" class="section-title results-section-title">Detector breakdown</h2>
-        <ul class="chart-legend" aria-label="Pie chart legend">
-            <li><span class="legend-swatch legend-ai" aria-hidden="true"></span>Likely AI share</li>
-            <li><span class="legend-swatch legend-remaining" aria-hidden="true"></span>Human / remaining share</li>
-        </ul>
-        <p class="chart-note">The Human label means the remainder of the score; it does not confirm human authorship.</p>
-
-        <div class="detector-chart-grid">
-            {% for r in results %}
-                {% if r.error or r.pie_labels is none %}
-                    <article class="card detector-result">
-                        <h3 class="card-title">{{ r.name }}</h3>
-                        <p class="muted">Unavailable{% if r.error %}: {{ r.error }}{% endif %}</p>
-                    </article>
-                {% else %}
-                    <article class="card detector-result">
-                        <figure class="pie-figure">
-                            <div
-                                class="pie-chart-wrap"
-                                role="img"
-                                aria-label="{{ r.name }}: {{ r.score|round|int }}% AI likelihood and {{ (100 - r.score)|round|int }}% remaining share, labeled Human but not confirmed human-written."
-                            >
-                                <div class="pie-chart" style="--score: {{ r.score|float }}%;" aria-hidden="true"></div>
-                                {% if r.score > 0 %}
-                                    <span class="pie-chart-label pie-chart-label-ai" style="left: {{ r.pie_labels.ai.left }}%; top: {{ r.pie_labels.ai.top }}%;" aria-hidden="true">AI</span>
-                                {% endif %}
-                                {% if r.score < 100 %}
-                                    <span class="pie-chart-label pie-chart-label-human" style="left: {{ r.pie_labels.human.left }}%; top: {{ r.pie_labels.human.top }}%;" aria-hidden="true">Human</span>
-                                {% endif %}
-                            </div>
-                            <figcaption>
-                                <h3 class="card-title">{{ r.name }}</h3>
-                                <p class="score {% if r.score < 35 %}low{% elif r.score < 65 %}mid{% else %}high{% endif %}">{{ r.score|round|int }}%</p>
-                                <p class="muted">Likely AI</p>
-                            </figcaption>
-                        </figure>
-                    </article>
-                {% endif %}
-            {% endfor %}
-        </div>
-    </section>
-
-    <section class="card overall-result" aria-labelledby="overall-result-title">
-        <h2 id="overall-result-title" class="section-title results-section-title">Overall result</h2>
-        {% if overall_score is not none %}
-            <div class="overall-result-content">
-                <div
-                    class="pie-chart-wrap"
-                    role="img"
-                    aria-label="Average across {{ scored_detector_count }} available detectors: {{ overall_score|round|int }}% AI likelihood and {{ (100 - overall_score)|round|int }}% remaining share, labeled Human but not confirmed human-written."
-                >
-                    <div class="pie-chart" style="--score: {{ overall_score|float }}%;" aria-hidden="true"></div>
-                    {% if overall_score > 0 %}
-                        <span class="pie-chart-label pie-chart-label-ai" style="left: {{ overall_pie_labels.ai.left }}%; top: {{ overall_pie_labels.ai.top }}%;" aria-hidden="true">AI</span>
-                    {% endif %}
-                    {% if overall_score < 100 %}
-                        <span class="pie-chart-label pie-chart-label-human" style="left: {{ overall_pie_labels.human.left }}%; top: {{ overall_pie_labels.human.top }}%;" aria-hidden="true">Human</span>
-                    {% endif %}
-                </div>
-                <div>
-                    <p class="score {% if overall_score < 35 %}low{% elif overall_score < 65 %}mid{% else %}high{% endif %}">{{ overall_score|round|int }}%</p>
-                    <p class="overall-label">Average AI likelihood</p>
-                    <p class="muted">
-                        Average across {{ scored_detector_count }} available detector{% if scored_detector_count != 1 %}s{% endif %}; this is an estimate, not proof of authorship.
-                    </p>
-                    <p class="chart-note">The Human-labeled slice is the remaining share, not a verified human-written classification.</p>
-                </div>
-            </div>
-        {% else %}
-            <p class="muted">No detectors returned a usable score. Overall result is unavailable.</p>
-        {% endif %}
-    </section>
+    {{ verdict(summary) }}
+    {{ detector_rows(results) }}
+    {{ how_to_read() }}
 
     <div class="page-actions">
-        <a class="button" href="{{ url_for('analyze') }}">Analyze another text</a>
+        <a class="button" href="{{ url_for('analyze') }}">Check another text</a>
     </div>
 {% endblock %}
