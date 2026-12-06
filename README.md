@@ -74,11 +74,31 @@ The current app stores student names in the configured database. It does not acc
 
 The first time you start it, it downloads GPT-2 and DistilBERT from Hugging Face. That takes a few minutes and a few hundred MB, so you need internet for the first run. After that it uses the cached files. It also takes a few seconds to start because both models are loaded into memory.
 
+## Quick check and assignments
+
+**Quick check** (`/analyze`) is a free, standalone check for any passage. It is not tied to a classroom or a student, and nothing you paste is saved.
+
+**Assignments** (`/assignments`) are for checking a whole class's work:
+
+1. Give the assignment a title and choose the classrooms.
+2. Photograph each student's work page by page (or type or paste the text). Students who are absent can be excluded and included again later.
+3. Press *Analyze*. Each photo is read with OCR, the text is checked by both detectors, and the result is stored.
+4. Read the class report (overall result, who is worth a closer look, a table per classroom) and open any student for details, their other assignments, and the text that was analyzed. If OCR misread something, fix the text and re-analyze.
+
+Results are shown as bands (*Nothing stood out*, *Inconclusive*, *Worth a closer look*) with a confidence level, not as a probability. Confidence goes down for short text, for detectors that disagree, for text that does not look like English, and for photos that were hard to read.
+
+Long texts are checked in chunks (up to about 12,000 characters) instead of only the first 512 tokens.
+
+**Where the data goes.** Photos are resized and saved under `instance/uploads/` (not committed to git) and can only be opened by the teacher who owns the assignment. The recognized text and the scores are stored in the database and are deleted with the assignment or the student. Nothing is sent to an outside service.
+
 ## Limitations
 
 AI detection is not reliable, and I don't want to pretend this project fixes that.
 
-- Long texts are cut, so only the first part is analyzed.
+- Very long texts are cut after about 12,000 characters.
+- Both detectors were built for English. Text in other languages is flagged as low confidence.
+- OCR works well on printed or typed pages and poorly on handwriting. Always check the text it read.
+- Analysis runs inside the web request, so a large class can take a while. For many students, a background job queue would be the next step.
 - Low perplexity doesn't prove a text is AI. Simple or formal writing can have low perplexity too, and so can writing by people who are not native English speakers.
 - The classifier can be wrong, and how well it works depends on the style, length and topic of the text and on the data it was trained on.
 

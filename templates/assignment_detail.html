@@ -1,0 +1,97 @@
+{% extends "layout.html" %}
+{% from "_components.html" import status_pill, band_pill %}
+
+{% block title %}{{ assignment.title }}{% endblock %}
+{% block main_width %}site-main--wide{% endblock %}
+
+{% block main %}
+    <a class="back-link" href="{{ url_for('assignments.index') }}">Back to assignments</a>
+    <div class="page-heading page-heading--row">
+        <div>
+            <h1 class="page-title">{{ assignment.title }}</h1>
+            <p class="lead">Photograph each student's work, then analyze everything together.</p>
+        </div>
+        <div class="heading-actions">
+            {% if counts.analyzed %}
+                <a class="button button--secondary" href="{{ url_for('assignments.report', assignment_id=assignment.id) }}">View report</a>
+            {% endif %}
+        </div>
+    </div>
+
+    <section class="card progress-card" aria-labelledby="progress-title">
+        <h2 id="progress-title" class="section-title">Progress</h2>
+        <p>
+            <strong>{{ counts.analyzed }}</strong> analyzed ·
+            <strong>{{ counts.captured }}</strong> ready ·
+            <strong>{{ counts.pending }}</strong> waiting ·
+            {% if counts.failed %}<strong>{{ counts.failed }}</strong> could not be read ·{% endif %}
+            <strong>{{ counts.excluded }}</strong> excluded
+        </p>
+        {% if in_scope %}
+            <div class="progress-track" role="img" aria-label="{{ counts.analyzed }} of {{ in_scope }} students analyzed">
+                <div class="progress-fill" style="width: {{ (counts.analyzed * 100 / in_scope)|round(1) }}%"></div>
+            </div>
+        {% endif %}
+        <div class="form-actions form-actions--start">
+            {% if next_pending %}
+                <a class="button" href="{{ url_for('assignments.capture', assignment_id=assignment.id, student_id=next_pending.student_id) }}">
+                    {{ 'Continue capturing' if counts.captured or counts.analyzed else 'Start capturing' }}
+                </a>
+            {% endif %}
+            {% if ready %}
+                <form action="{{ url_for('assignments.analyze_all', assignment_id=assignment.id) }}" method="post">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button class="button {{ 'button--secondary' if next_pending else '' }}" type="submit">Analyze {{ ready }} submission{{ 's' if ready != 1 }}</button>
+                </form>
+            {% endif %}
+        </div>
+        {% if ready %}<p class="field-hint">Analysis can take a few seconds per student. Keep this tab open.</p>{% endif %}
+    </section>
+
+    {% for c in classrooms %}
+        <section class="results-section" aria-labelledby="class-{{ c.id }}">
+            <h2 id="class-{{ c.id }}" class="section-title">{{ c.name }}</h2>
+            <div class="table-paper"><div class="table-scroll">
+                <table class="classroom-table">
+                    <thead><tr>
+                        <th scope="col">Student</th>
+                        <th scope="col">Status</th>
+                        <th scope="col">Pages</th>
+                        <th scope="col">Result</th>
+                        <th scope="col"><span class="visually-hidden">Actions</span></th>
+                    </tr></thead>
+                    <tbody>
+                    {% for s in c.students %}
+                        <tr class="{{ 'row-muted' if s.status == 'excluded' }}">
+                            <th scope="row">{{ s.student_name }}</th>
+                            <td>{{ status_pill(s.status) }}</td>
+                            <td>{{ s.page_count or '-' }}</td>
+                            <td>{% if s.status == 'analyzed' %}{{ band_pill(s.band) }}{% else %}-{% endif %}</td>
+                            <td class="table-action">
+                                <div class="row-actions">
+                                    {% if s.status != 'excluded' %}
+                                        <a class="button button--small button--secondary" href="{{ url_for('assignments.capture', assignment_id=assignment.id, student_id=s.student_id) }}">
+                                            {{ 'Scan' if s.status == 'pending' else 'Photos' }}
+                                        </a>
+                                    {% endif %}
+                                    {% if s.status == 'analyzed' %}
+                                        <a class="button button--small" href="{{ url_for('assignments.student_report', assignment_id=assignment.id, student_id=s.student_id) }}">Report</a>
+                                    {% endif %}
+                                    <form action="{{ url_for('assignments.set_status', assignment_id=assignment.id, student_id=s.student_id) }}" method="post">
+                                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                        {% if s.status == 'excluded' %}
+                                            <button class="button button--small button--secondary" name="action" value="include" type="submit">Include</button>
+                                        {% else %}
+                                            <button class="button button--small button--secondary" name="action" value="exclude" type="submit" title="For example, absent today">Exclude</button>
+                                        {% endif %}
+                                    </form>
+                                </div>
+                            </td>
+                        </tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div></div>
+        </section>
+    {% endfor %}
+{% endblock %}

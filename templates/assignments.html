@@ -1,0 +1,47 @@
+{% extends "layout.html" %}
+{% from "_components.html" import band_pill %}
+
+{% block title %}Assignments{% endblock %}
+
+{% block main %}
+    <div class="page-heading page-heading--row">
+        <div>
+            <h1 class="page-title">Assignments</h1>
+            <p class="lead">Scan a class's work, analyze it, and read a report for each student.</p>
+        </div>
+        <a class="button" href="{{ url_for('assignments.new') }}">New assignment</a>
+    </div>
+
+    {% if assignments %}
+        <div class="table-paper"><div class="table-scroll">
+            <table class="classroom-table">
+                <thead><tr>
+                    <th scope="col">Title</th>
+                    <th scope="col">Created</th>
+                    <th scope="col">Analyzed</th>
+                    <th scope="col">Worth a closer look</th>
+                    <th scope="col"><span class="visually-hidden">Actions</span></th>
+                </tr></thead>
+                <tbody>
+                {% for a in assignments %}
+                    <tr>
+                        <th scope="row">{{ a.title }}</th>
+                        <td>{{ a.created_at.strftime('%d %b %Y') }}</td>
+                        <td><span class="count-badge">{{ a.analyzed }} / {{ a.in_scope }}</span></td>
+                        <td>{% if a.analyzed %}<span class="count-badge">{{ a.flagged }}</span>{% else %}-{% endif %}</td>
+                        <td class="table-action">
+                            <a class="button button--small button--secondary" href="{{ url_for('assignments.detail', assignment_id=a.id) }}">Open</a>
+                        </td>
+                    </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div></div>
+    {% else %}
+        <section class="empty-state" aria-labelledby="empty-assignments-title">
+            <h2 id="empty-assignments-title">No assignments yet</h2>
+            <p class="muted">Create one, choose the classrooms, then photograph each student's work.</p>
+            <a class="button" href="{{ url_for('assignments.new') }}">Create your first assignment</a>
+        </section>
+    {% endif %}
+{% endblock %}

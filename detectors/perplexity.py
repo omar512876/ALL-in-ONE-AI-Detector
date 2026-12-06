@@ -12,7 +12,10 @@ MIN_TOKENS = 20
 class Perplexity(Detector):
 
     def __init__(self):
-        super().__init__(name="Perplexity (perplexity-based indicator)")
+        super().__init__(
+            name="Perplexity (perplexity-based indicator)",
+            description="Measures how predictable the wording is. AI text tends to be more predictable than human writing.",
+        )
         self.tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME)
         self.model = AutoModelForCausalLM.from_pretrained(MODEL_NAME)
         self.model.eval()

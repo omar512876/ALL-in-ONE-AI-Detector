@@ -22,6 +22,8 @@ for endpoint, rule in (
     ("add_classroom", "/classrooms/add"),
 ):
     app.add_url_rule(rule, endpoint=endpoint, view_func=lambda: "")
+for endpoint, rule in (("assignments.index", "/assignments"), ("assignments.new", "/assignments/new")):
+    app.add_url_rule(rule, endpoint=endpoint, view_func=lambda: "")
 app.add_url_rule(
     "/classrooms/<int:classroom_id>/students/add",
     endpoint="add_students",
@@ -67,6 +69,8 @@ class FrontendTemplateTests(unittest.TestCase):
             classroom={"id": 12, "name": "English"},
         )
         self.assertIn("Add students to English", students_html)
+        self.assertIn("data-autogrow", students_html)  # single box that grows with each Enter
+        self.assertIn('rows="1"', students_html)
         self.assertIn('name="names"', students_html)
         self.assertIn('action="/classrooms/12/students/add"', students_html)
         self.assertIn('name="csrf_token"', students_html)
