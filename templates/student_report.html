@@ -63,20 +63,5 @@
         </form>
     </section>
 
-    {% if pages %}
-        <section class="results-section" aria-labelledby="pages-title">
-            <h2 id="pages-title" class="section-title">Photos</h2>
-            <ul class="page-grid">
-                {% for p in pages %}
-                    <li class="card page-thumb">
-                        <a href="{{ url_for('assignments.page_image', assignment_id=sub.assignment_id, student_id=sub.student_id, page_id=p.id) }}" target="_blank" rel="noopener">
-                            <img src="{{ url_for('assignments.page_image', assignment_id=sub.assignment_id, student_id=sub.student_id, page_id=p.id) }}" alt="Page {{ loop.index }}" loading="lazy">
-                        </a>
-                    </li>
-                {% endfor %}
-            </ul>
-        </section>
-    {% endif %}
-
     {{ how_to_read() }}
 {% endblock %}

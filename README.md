@@ -70,7 +70,7 @@ All POST forms, including login and registration, use CSRF protection. Logging o
 
 ### Student data and photos
 
-The current app stores student names in the configured database. It does not accept or store student photos and does not send images to an OCR provider; there is no photo retention or deletion feature because no photos are collected. Do not add a photo/OCR integration without private per-teacher storage, a defined retention period and deletion workflow, and a clear teacher disclosure naming any third-party OCR service that receives images. Review the applicable Tunisian data-protection requirements, including Law 2004-63 and INPDP rules, before collecting children's work.
+The app stores student names and confirmed assignment text in the configured database. Assignment images are validated and processed by the locally installed Tesseract OCR engine using request-scoped temporary data; they are not saved to the database or a persistent storage service. Request upload streams are closed after OCR, including when processing fails. Only page text is temporarily stored while the teacher reviews it; after confirmation, that page-level staging data is removed and the single confirmed transcript is retained with the detection results. No third-party OCR service receives student work. Review applicable student-data protection requirements before collecting children's work.
 
 The first time you start it, it downloads GPT-2 and DistilBERT from Hugging Face. That takes a few minutes and a few hundred MB, so you need internet for the first run. After that it uses the cached files. It also takes a few seconds to start because both models are loaded into memory.
 
@@ -81,15 +81,22 @@ The first time you start it, it downloads GPT-2 and DistilBERT from Hugging Face
 **Assignments** (`/assignments`) are for checking a whole class's work:
 
 1. Give the assignment a title and choose the classrooms.
-2. Photograph each student's work page by page (or type or paste the text). Students who are absent can be excluded and included again later.
-3. Press *Analyze*. Each photo is read with OCR, the text is checked by both detectors, and the result is stored.
-4. Read the class report (overall result, who is worth a closer look, a table per classroom) and open any student for details, their other assignments, and the text that was analyzed. If OCR misread something, fix the text and re-analyze.
+2. Upload or take JPEG, PNG, or WebP photos (up to 5 MB each), or type or paste the text. Images are OCR-processed immediately and then discarded.
+3. Review the extracted text in upload order. Correct mistakes, remove or replace pages as needed, and confirm the transcript.
+4. Press *Analyze*. Only the confirmed text is checked by the existing detectors, and the result is stored.
+5. Read the class report (overall result, who is worth a closer look, a table per classroom) and open any student for details, their other assignments, and the text that was analyzed. If OCR misread something, fix the text and re-analyze.
 
 Results are shown as bands (*Nothing stood out*, *Inconclusive*, *Worth a closer look*) with a confidence level, not as a probability. Confidence goes down for short text, for detectors that disagree, for text that does not look like English, and for photos that were hard to read.
 
 Long texts are checked in chunks (up to about 12,000 characters) instead of only the first 512 tokens.
 
-**Where the data goes.** Photos are resized and saved under `instance/uploads/` (not committed to git) and can only be opened by the teacher who owns the assignment. The recognized text and the scores are stored in the database and are deleted with the assignment or the student. Nothing is sent to an outside service.
+**Where the data goes.** The app does not create photo files or image records. It stores OCR text temporarily by page for review, then retains only the confirmed transcript, confidence supplied by Tesseract (when available), and existing detector results. Database migrations must be applied before deploying this version; on startup, the app also removes legacy app-generated JPEGs under `instance/uploads/`.
+
+### OCR installation
+
+`pytesseract` is installed by `requirements.txt`; the Tesseract executable and English language data must also be installed on the application host. On Debian/Ubuntu hosts, install `tesseract-ocr` (and the relevant `tesseract-ocr-<language>` package for additional languages). On Windows, install Tesseract and make sure `tesseract.exe` is on `PATH`. For Azure, include the executable and language data in the app image or deployment setup; no OCR artifacts are written to persistent local paths. `OCR_LANG` selects Tesseract languages and defaults to `eng`.
+
+For an existing deployment, run `migrations/002_temporary_ocr.sql` after `001_assignments.sql` and before serving requests with this release. The migration removes old page filename references and unconfirmed photo submissions; application startup deletes legacy random-name JPEG files from its old `instance/uploads/` tree.
 
 ## Limitations
 

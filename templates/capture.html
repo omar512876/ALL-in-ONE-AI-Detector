@@ -22,6 +22,8 @@
     {% else %}
         {% if sub.status == 'failed' and sub.error %}
             <p class="notice" role="alert">Last attempt failed: {{ sub.error }}</p>
+        {% elif sub.status == 'review' %}
+            <p class="notice">Review the OCR transcript, correct mistakes, and confirm it before analysis. Handwriting may not be recognized accurately.</p>
         {% endif %}
 
         <form action="{{ url_for('assignments.capture', assignment_id=sub.assignment_id, student_id=sub.student_id) }}"
@@ -31,30 +33,39 @@
             <div class="field-group">
                 <label for="camera">Take a photo</label>
                 <input id="camera" type="file" name="photos" accept="image/*" capture="environment">
-                <p class="field-hint">Lay the page flat in good light and fill the frame. Repeat for each page.</p>
+                <p class="field-hint">Lay the page flat in good light and fill the frame. Each image must be {{ max_file_mb }} MB or smaller.</p>
             </div>
             <div class="field-group">
                 <label for="gallery">Or choose photos from this device</label>
                 <input id="gallery" type="file" name="photos" accept="image/jpeg,image/png,image/webp" multiple>
-                <p class="field-hint">Up to {{ max_pages }} pages per student, 12 MB each. Pages are read in the order you add them.</p>
+                <p class="field-hint">JPEG, PNG, or WebP; up to {{ max_pages }} pages per student and {{ max_file_mb }} MB per image. Pages are read in upload order. Images are discarded after OCR.</p>
             </div>
             <div class="form-actions">
-                <button class="button button--secondary" type="submit" name="then" value="stay">Save photos</button>
-                <button class="button" type="submit" name="then" value="next">Save &amp; next student</button>
+                <button class="button button--secondary" type="submit" name="then" value="stay">Read photos</button>
+                <button class="button" type="submit" name="then" value="next">Read &amp; next student</button>
             </div>
         </form>
 
         {% if pages %}
             <section class="results-section" aria-labelledby="pages-title">
-                <h2 id="pages-title" class="section-title">Pages saved ({{ pages|length }})</h2>
+                <h2 id="pages-title" class="section-title">OCR text by page ({{ pages|length }})</h2>
+                <p class="field-hint">Pages stay in upload order. Remove an incorrect page or replace it with a clearer image before confirming.</p>
                 <ul class="page-grid">
                     {% for p in pages %}
-                        <li class="card page-thumb">
-                            <a href="{{ url_for('assignments.page_image', assignment_id=sub.assignment_id, student_id=sub.student_id, page_id=p.id) }}" target="_blank" rel="noopener">
-                                <img src="{{ url_for('assignments.page_image', assignment_id=sub.assignment_id, student_id=sub.student_id, page_id=p.id) }}"
-                                     alt="Page {{ loop.index }} of {{ sub.student_name }}'s work" loading="lazy">
-                            </a>
-                            <form action="{{ url_for('assignments.delete_page', assignment_id=sub.assignment_id, student_id=sub.student_id, page_id=p.id) }}" method="post">
+                        <li class="card page-transcript">
+                            <h3>Page {{ loop.index }}{% if p.ocr_confidence is not none %} · OCR confidence {{ p.ocr_confidence|round|int }}%{% endif %}</h3>
+                            {% if p.page_text %}
+                                <p class="page-transcript-text">{{ p.page_text }}</p>
+                            {% else %}
+                                <p class="notice" role="status">No readable text was found on this page. Replace or remove it.</p>
+                            {% endif %}
+                            <form action="{{ url_for('assignments.replace_page', assignment_id=sub.assignment_id, student_id=sub.student_id, page_id=p.id) }}" method="post" enctype="multipart/form-data" class="inline-form">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <label for="replacement-{{ p.id }}">Replace page {{ loop.index }}</label>
+                                <input id="replacement-{{ p.id }}" type="file" name="photo" accept="image/jpeg,image/png,image/webp" required>
+                                <button class="button button--small button--secondary" type="submit">Read replacement</button>
+                            </form>
+                            <form action="{{ url_for('assignments.delete_page', assignment_id=sub.assignment_id, student_id=sub.student_id, page_id=p.id) }}" method="post" class="inline-form">
                                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                 <button class="button button--small button--secondary" type="submit">Remove page {{ loop.index }}</button>
                             </form>
@@ -62,10 +73,23 @@
                     {% endfor %}
                 </ul>
             </section>
+
+            <form action="{{ url_for('assignments.capture', assignment_id=sub.assignment_id, student_id=sub.student_id) }}"
+                  method="post" class="form-paper">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="action" value="confirm">
+                <div class="field-group">
+                    <label for="review_text">Review and correct the complete transcript</label>
+                    <textarea id="review_text" name="review_text" rows="12" maxlength="{{ max_chars }}" required
+                              data-count-target="review-word-count" data-count-mode="words" data-count-unit="word">{{ review_text }}</textarea>
+                    <p class="field-hint"><span id="review-word-count" aria-live="polite">0 words</span> · This confirmed text is the only content sent to the detectors.</p>
+                </div>
+                <div class="form-actions"><button class="button" type="submit">Confirm transcript</button></div>
+            </form>
         {% endif %}
 
         <details class="card how-to-read" {% if manual_text %}open{% endif %}>
-            <summary>No photo? Type or paste the text instead</summary>
+            <summary>No photo, or prefer to enter the text? Type or paste it instead</summary>
             <form action="{{ url_for('assignments.capture', assignment_id=sub.assignment_id, student_id=sub.student_id) }}" method="post" class="form-paper">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <input type="hidden" name="action" value="text">

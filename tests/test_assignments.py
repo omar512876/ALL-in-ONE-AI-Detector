@@ -171,59 +171,263 @@ class AddStudentsTests(Base):
 
 
 class CaptureTests(Base):
-    def test_valid_photo_is_stored_resized_and_recorded(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            db = FakeDB(("FROM submissions sub", [dict(SUB)]), ("MAX(page_no)", [{"last": 0, "n": 0}]))
-            with (patch.object(assignments, "query", db),
-                  patch.object(assignments, "upload_dir", return_value=tmp),
-                  patch.object(assignments, "execute_many") as many):
-                response = self.post(
-                    "/assignments/5/students/9/capture",
-                    {"action": "upload", "then": "stay", "photos": (png_bytes(), "page.png")},
-                    content_type="multipart/form-data",
-                )
-            self.assertEqual(response.status_code, 302)
-            saved = os.listdir(tmp)
-            self.assertEqual(len(saved), 1)
-            self.assertTrue(saved[0].endswith(".jpg"))  # re-encoded, original name never used
-            statements = many.call_args.args[0]
-            self.assertIn("INSERT INTO submission_pages", statements[0][0])
-            self.assertEqual(statements[0][1], (7, 1, saved[0]))
-            self.assertIn("status = 'captured'", statements[-1][0])
+    def test_single_photo_is_ocrd_in_memory_and_only_page_text_is_recorded(self):
+        db = FakeDB(("FROM submissions sub", [dict(SUB)]), ("MAX(page_no)", [{"last": 0, "n": 0}]))
+        streams = []
+        decode = assignments.decode_uploaded_image
 
-    def test_non_image_upload_is_rejected_and_nothing_is_recorded(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            db = FakeDB(("FROM submissions sub", [dict(SUB)]), ("MAX(page_no)", [{"last": 0, "n": 0}]))
-            with (patch.object(assignments, "query", db),
-                  patch.object(assignments, "upload_dir", return_value=tmp),
-                  patch.object(assignments, "execute_many") as many):
-                response = self.post(
-                    "/assignments/5/students/9/capture",
-                    {"action": "upload", "photos": (io.BytesIO(b"<script>alert(1)</script>"), "x.jpg")},
-                    content_type="multipart/form-data",
-                    follow_redirects=True,
-                )
-            self.assertIn("could not be read as a photo", response.get_data(as_text=True))
-            many.assert_not_called()
-            self.assertEqual(os.listdir(tmp), [])
+        def capture_stream(file_storage):
+            streams.append(file_storage)
+            return decode(file_storage)
 
-    def test_absurdly_large_image_is_refused_before_decoding(self):
+        with (patch.object(assignments, "query", db),
+              patch.object(assignments, "execute_many") as many,
+              patch.object(assignments, "decode_uploaded_image", side_effect=capture_stream),
+              patch.object(assignments.ocr, "extract_text", return_value=("First page text", 91.0))):
+            response = self.post(
+                "/assignments/5/students/9/capture",
+                {"action": "upload", "photos": (png_bytes(), "page.png")},
+                content_type="multipart/form-data",
+            )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(streams[0].stream.closed)
+        statements = many.call_args.args[0]
+        page_insert = next(s for s in statements if "INSERT INTO submission_pages" in s[0])
+        self.assertEqual(page_insert[1], (7, 1, "First page text", 91.0))
+        self.assertNotIn("file_name", page_insert[0])
+        self.assertIn("status = 'review'", next(s[0] for s in statements if "SET status = 'review'" in s[0]))
+        self.assertNotIn("uploads", str(statements))
+
+    def test_multiple_photos_keep_upload_order_and_preserve_per_page_confidence(self):
+        db = FakeDB(("FROM submissions sub", [dict(SUB)]), ("MAX(page_no)", [{"last": 0, "n": 0}]))
+        with (patch.object(assignments, "query", db),
+              patch.object(assignments, "execute_many") as many,
+              patch.object(assignments.ocr, "extract_text", side_effect=[("Page one", 88.0), ("Page two", None)])):
+            response = self.post(
+                "/assignments/5/students/9/capture",
+                {"action": "upload", "photos": [(png_bytes(), "one.png"), (png_bytes("black"), "two.png")]},
+                content_type="multipart/form-data",
+            )
+        self.assertEqual(response.status_code, 302)
+        inserts = [statement for statement in many.call_args.args[0] if "INSERT INTO submission_pages" in statement[0]]
+        self.assertEqual([statement[1] for statement in inserts], [
+            (7, 1, "Page one", 88.0),
+            (7, 2, "Page two", None),
+        ])
+
+    def test_non_image_upload_is_rejected_without_database_writes(self):
+        db = FakeDB(("FROM submissions sub", [dict(SUB)]), ("MAX(page_no)", [{"last": 0, "n": 0}]))
+        with (patch.object(assignments, "query", db),
+              patch.object(assignments, "execute_many") as many):
+            response = self.post(
+                "/assignments/5/students/9/capture",
+                {"action": "upload", "photos": (io.BytesIO(b"<script>alert(1)</script>"), "x.jpg")},
+                content_type="multipart/form-data",
+                follow_redirects=True,
+            )
+        self.assertIn("could not be read as a supported image", response.get_data(as_text=True))
+        many.assert_not_called()
+
+    def test_corrupted_image_is_rejected_and_image_size_is_limited(self):
         import images
-        big = io.BytesIO()
-        Image.new("1", (9000, 9000)).save(big, "PNG")  # 81 MP but only a few KB on disk
-        big.seek(0)
-        with tempfile.TemporaryDirectory() as tmp:
-            with self.assertRaises(images.ImageRejected):
-                from werkzeug.datastructures import FileStorage
-                images.save_page_image(FileStorage(big, filename="big.png"), tmp)
-            self.assertEqual(os.listdir(tmp), [])
+        from werkzeug.datastructures import FileStorage
 
-    def test_page_limit_is_enforced(self):
-        db = FakeDB(("FROM submissions sub", [dict(SUB)]), ("MAX(page_no)", [{"last": 15, "n": 15}]))
+        with self.assertRaises(images.ImageRejected):
+            images.decode_uploaded_image(FileStorage(io.BytesIO(b"not an image"), filename="bad.png"))
+        with self.assertRaisesRegex(images.ImageRejected, "5 MB"):
+            images.decode_uploaded_image(
+                FileStorage(io.BytesIO(b"x" * (images.MAX_FILE_BYTES + 1)), filename="large.png")
+            )
+
+    def test_actual_image_format_is_checked_not_just_filename(self):
+        import images
+        from werkzeug.datastructures import FileStorage
+
+        gif = io.BytesIO()
+        Image.new("RGB", (10, 10)).save(gif, "GIF")
+        gif.seek(0)
+        with self.assertRaisesRegex(images.ImageRejected, "Only JPEG, PNG, or WebP"):
+            images.decode_uploaded_image(FileStorage(gif, filename="looks-like-png.png"))
+
+    def test_image_pixel_limit_is_checked_before_decode(self):
+        import images
+        from werkzeug.datastructures import FileStorage
+
+        big = io.BytesIO()
+        Image.new("1", (5100, 5000)).save(big, "PNG")
+        big.seek(0)
+        with self.assertRaisesRegex(images.ImageRejected, "too many pixels"):
+            images.decode_uploaded_image(FileStorage(big, filename="large.png"))
+
+    def test_ocr_empty_result_is_reviewable_and_explained(self):
+        db = FakeDB(
+            ("FROM submissions sub", [dict(SUB)]),
+            ("MAX(page_no)", [{"last": 0, "n": 0}]),
+            ("SELECT id, page_no, page_text", [{
+                "id": 11, "page_no": 1, "page_text": "", "ocr_confidence": None,
+            }]),
+        )
+        with (patch.object(assignments, "query", db),
+              patch.object(assignments, "execute_many"),
+              patch.object(assignments.ocr, "extract_text", return_value=("", None))):
+            response = self.post(
+                "/assignments/5/students/9/capture",
+                {"action": "upload", "photos": (png_bytes(), "blank.png")},
+                content_type="multipart/form-data",
+                follow_redirects=True,
+            )
+        self.assertIn("No readable text was found on this page", response.get_data(as_text=True))
+        self.assertIn("Confirm transcript", response.get_data(as_text=True))
+
+    def test_review_get_shows_ordered_text_and_no_image_preview(self):
+        db = FakeDB(
+            ("FROM submissions sub", [dict(SUB, status="review")]),
+            ("SELECT id, page_no, page_text", [
+                {"id": 11, "page_no": 1, "page_text": "First page", "ocr_confidence": 80.0},
+                {"id": 12, "page_no": 2, "page_text": "Second page", "ocr_confidence": None},
+            ]),
+        )
+        with patch.object(assignments, "query", db):
+            html = self.client.get("/assignments/5/students/9/capture").get_data(as_text=True)
+        self.assertIn("First page", html)
+        self.assertIn("Second page", html)
+        self.assertIn("Review and correct the complete transcript", html)
+        self.assertIn("First page\n\nSecond page", html)
+        self.assertNotIn("<img", html)
+
+    def test_page_can_be_replaced_without_storing_the_uploaded_image(self):
+        db = FakeDB(
+            ("FROM submissions sub", [dict(SUB, status="review")]),
+            ("SELECT id FROM submission_pages", [{"id": 11}]),
+        )
+        with (patch.object(assignments, "query", db),
+              patch.object(assignments.ocr, "extract_text", return_value=("Replacement text", 74.0))):
+            response = self.post(
+                "/assignments/5/students/9/pages/11/replace",
+                {"photo": (png_bytes(), "replacement.png")},
+                content_type="multipart/form-data",
+            )
+        self.assertEqual(response.status_code, 302)
+        update = db.ran("UPDATE submission_pages SET page_text")[0]
+        self.assertEqual(update[1], ("Replacement text", 74.0, 11, 7))
+        self.assertNotIn("file_name", update[0])
+
+    def test_page_can_be_removed_from_the_review(self):
+        db = FakeDB(
+            ("FROM submissions sub", [dict(SUB, status="review")]),
+            ("DELETE FROM submission_pages", [{"id": 11}]),
+            ("SELECT COUNT(*) AS n FROM submission_pages", [{"n": 1}]),
+        )
+        with patch.object(assignments, "query", db):
+            response = self.post("/assignments/5/students/9/pages/11/delete")
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(db.ran("DELETE FROM submission_pages")[0][1], (11, 7))
+
+    def test_legacy_random_jpegs_are_removed_at_startup(self):
+        from images import cleanup_legacy_uploads
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = os.path.join(tmp, "uploads")
+            student_dir = os.path.join(root, "1", "5", "7")
+            os.makedirs(student_dir)
+            image_path = os.path.join(student_dir, "a" * 32 + ".jpg")
+            other_path = os.path.join(student_dir, "keep.txt")
+            with open(image_path, "wb") as image_file:
+                image_file.write(b"legacy photo")
+            with open(other_path, "w", encoding="utf-8") as other_file:
+                other_file.write("unrelated")
+
+            cleanup_legacy_uploads(root)
+            self.assertFalse(os.path.exists(image_path))
+            self.assertTrue(os.path.exists(other_path))
+
+    def test_ocr_failure_closes_upload_and_does_not_save_page_rows(self):
+        db = FakeDB(("FROM submissions sub", [dict(SUB)]), ("MAX(page_no)", [{"last": 0, "n": 0}]))
+        streams = []
+        decode = assignments.decode_uploaded_image
+
+        def capture_stream(file_storage):
+            streams.append(file_storage)
+            return decode(file_storage)
+
+        with (patch.object(assignments, "query", db),
+              patch.object(assignments, "execute_many") as many,
+              patch.object(assignments, "decode_uploaded_image", side_effect=capture_stream),
+              patch.object(assignments.ocr, "extract_text", side_effect=assignments.ocr.OCRUnavailable(
+                  "OCR is unavailable because Tesseract is not installed."
+              ))):
+            response = self.post(
+                "/assignments/5/students/9/capture",
+                {"action": "upload", "photos": (png_bytes(), "page.png")},
+                content_type="multipart/form-data",
+                follow_redirects=True,
+            )
+        self.assertIn("Tesseract is not installed", response.get_data(as_text=True))
+        self.assertTrue(streams[0].stream.closed)
+        many.assert_not_called()
+
+    def test_unexpected_ocr_failure_is_safe_and_does_not_leak_exception(self):
+        db = FakeDB(("FROM submissions sub", [dict(SUB)]), ("MAX(page_no)", [{"last": 0, "n": 0}]))
+        streams = []
+        decode = assignments.decode_uploaded_image
+
+        def capture_stream(file_storage):
+            streams.append(file_storage)
+            return decode(file_storage)
+
+        with (patch.object(assignments, "query", db),
+              patch.object(assignments, "execute_many") as many,
+              patch.object(assignments, "decode_uploaded_image", side_effect=capture_stream),
+              patch.object(assignments.ocr, "extract_text", side_effect=RuntimeError("private path and contents"))):
+            response = self.post(
+                "/assignments/5/students/9/capture",
+                {"action": "upload", "photos": (png_bytes(), "page.png")},
+                content_type="multipart/form-data",
+                follow_redirects=True,
+            )
+        html = response.get_data(as_text=True)
+        self.assertIn("The images could not be processed", html)
+        self.assertNotIn("private path and contents", html)
+        self.assertTrue(streams[0].stream.closed)
+        many.assert_not_called()
+
+    def test_review_transcript_is_confirmed_and_page_text_is_removed(self):
+        db = FakeDB(
+            ("FROM submissions sub", [dict(SUB, status="review")]),
+            ("SELECT ocr_confidence", [{"ocr_confidence": 80.0}, {"ocr_confidence": 100.0}]),
+        )
+        with (patch.object(assignments, "query", db), patch.object(assignments, "execute_many") as many):
+            response = self.post(
+                "/assignments/5/students/9/capture",
+                {"action": "confirm", "review_text": "  Edited and confirmed text.  "},
+            )
+        self.assertEqual(response.status_code, 302)
+        statements = many.call_args.args[0]
+        update = next(s for s in statements if "SET status = 'captured', text_source = 'ocr'" in s[0])
+        self.assertEqual(update[1], ("Edited and confirmed text.", 90.0, 7))
+        self.assertIn("DELETE FROM submission_pages", statements[1][0])
+
+    def test_manual_text_is_saved_as_manual_source_and_clears_review_pages(self):
+        db = FakeDB(("FROM submissions sub", [dict(SUB, status="review")]))
+        with (patch.object(assignments, "query", db), patch.object(assignments, "execute_many") as many):
+            response = self.post(
+                "/assignments/5/students/9/capture",
+                {"action": "text", "manual_text": "Hello there."},
+            )
+        self.assertEqual(response.status_code, 302)
+        statements = many.call_args.args[0]
+        self.assertIn("DELETE FROM submission_pages", statements[0][0])
+        sql, params = next(s for s in statements if "text_source = 'manual'" in s[0])
+        self.assertEqual(params, ("Hello there.", 7))
+        self.assertIn("SET status = 'captured'", sql)
+
+    def test_page_limit_is_enforced_and_streams_are_closed(self):
+        db = FakeDB(("FROM submissions sub", [dict(SUB, status="review")]), ("MAX(page_no)", [{"last": 15, "n": 15}]))
         with patch.object(assignments, "query", db), patch.object(assignments, "execute_many") as many:
             response = self.post(
                 "/assignments/5/students/9/capture",
-                {"action": "upload", "photos": (png_bytes(), "p.png")},
+                {"action": "upload", "photos": (png_bytes(), "page.png")},
                 content_type="multipart/form-data", follow_redirects=True,
             )
         self.assertIn("at most 15 pages", response.get_data(as_text=True))
@@ -237,13 +441,6 @@ class CaptureTests(Base):
                                  content_type="multipart/form-data", follow_redirects=True)
         self.assertIn("excluded", response.get_data(as_text=True))
         many.assert_not_called()
-
-    def test_typed_text_is_saved_as_manual_source(self):
-        db = FakeDB(("FROM submissions sub", [dict(SUB)]))
-        with patch.object(assignments, "query", db):
-            self.post("/assignments/5/students/9/capture", {"action": "text", "manual_text": "Hello there."})
-        sql, params = db.ran("UPDATE submissions SET status = 'captured', text_source = 'manual'")[0]
-        self.assertEqual(params, ("Hello there.", 7))
 
     def test_invalid_exclude_action_is_rejected(self):
         with patch.object(assignments, "query", FakeDB(("FROM submissions sub", [dict(SUB)]))):
@@ -260,15 +457,17 @@ class ProcessingTests(Base):
 
         def __init__(self, score):
             self.score = score
+            self.received = []
 
         def safe_analyze(self, text):
+            self.received.append(text)
             return {"name": self.name, "source": "t", "score": self.score, "error": None}
 
     def run_process(self, sub, detectors):
         with project_app.app.test_request_context("/"):
             from flask import session
             session["user_id"] = 1
-            db = FakeDB(("SELECT file_name FROM submission_pages", [{"file_name": "a.jpg"}]))
+            db = FakeDB()
             with (patch.object(assignments, "query", db),
                   patch.object(assignments, "execute_many") as many):
                 outcome = assignments.process_submission(sub, detectors)
@@ -284,25 +483,32 @@ class ProcessingTests(Base):
         self.assertIn("DELETE FROM submission_results", statements[1][0])
         self.assertEqual(len([s for s in statements if "INSERT INTO submission_results" in s[0]]), 2)
 
-    def test_ocr_runs_for_photo_submissions_and_low_quality_is_noted(self):
-        with patch.object(assignments.ocr, "extract_text", return_value=(self.ENGLISH, 35.0)):
-            (ok, _), _, many = self.run_process(dict(SUB), [self.Det(80), self.Det(70)])
+    def test_confirmed_ocr_text_is_analyzed_without_running_ocr_again(self):
+        detector = self.Det(80)
+        sub = dict(SUB, text_source="ocr", ocr_text=self.ENGLISH, ocr_confidence=35.0)
+        with patch.object(assignments.ocr, "extract_text") as extract_text:
+            (ok, _), _, many = self.run_process(sub, [detector, self.Det(70)])
         self.assertTrue(ok)
+        extract_text.assert_not_called()
+        self.assertEqual(detector.received, [self.ENGLISH.strip()])
         notes = many.call_args.args[0][0][1][6]
         self.assertIn("hard to read", notes)
 
-    def test_missing_ocr_marks_the_submission_failed_with_a_reason(self):
-        with patch.object(assignments.ocr, "extract_text", side_effect=assignments.ocr.OCRUnavailable("no tesseract")):
-            (ok, message), db, many = self.run_process(dict(SUB), [self.Det(80)])
+    def test_unconfirmed_ocr_text_cannot_reach_detectors(self):
+        detector = self.Det(80)
+        with patch.object(assignments.ocr, "extract_text") as extract_text:
+            (ok, message), db, many = self.run_process(dict(SUB), [detector])
         self.assertFalse(ok)
-        self.assertEqual(message, "no tesseract")
-        self.assertEqual(db.ran("SET status = 'failed'")[0][1], ("no tesseract", 7))
+        self.assertIn("No confirmed readable text", message)
+        self.assertEqual(db.ran("SET status = 'failed'")[0][1], (message, 7))
+        self.assertEqual(detector.received, [])
+        extract_text.assert_not_called()
         many.assert_not_called()
 
     def test_empty_text_fails_instead_of_scoring_nothing(self):
         (ok, message), _, _ = self.run_process(dict(SUB, text_source="manual", ocr_text="   "), [self.Det(80)])
         self.assertFalse(ok)
-        self.assertIn("No readable text", message)
+        self.assertIn("No confirmed readable text", message)
 
     def test_analyze_all_only_touches_captured_or_failed_work(self):
         db = FakeDB(("FROM assignments WHERE id", [{"id": 5}]),
@@ -356,7 +562,8 @@ class ReportTests(Base):
         self.assertIn("Suggested next steps", html)
         self.assertIn("Quiz 1", html)
         self.assertIn("Some text.", html)
-        self.assertIn("/pages/1/image", html)
+        self.assertNotIn("/pages/1/image", html)
+        self.assertNotIn("<img", html)
 
     def test_student_report_redirects_to_capture_until_analyzed(self):
         with patch.object(assignments, "query", FakeDB(("FROM submissions sub", [dict(SUB, status="captured")]))):
