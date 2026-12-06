@@ -1,5 +1,6 @@
 import math
 import os
+import re
 import unittest
 from unittest.mock import patch
 
@@ -10,7 +11,7 @@ from detectors.perplexity import Perplexity
 with (
     patch.object(Perplexity, "__init__", lambda self: None),
     patch.object(DistilBertDetector, "__init__", lambda self: None),
-    patch.dict(os.environ, {"SECRET_KEY": "test-secret"}, clear=False),
+    patch.dict(os.environ, {"SECRET_KEY": "test-secret-key-with-at-least-32-bytes"}, clear=False),
 ):
     import app as project_app
 
@@ -30,7 +31,15 @@ class AnalyzeResultsTests(unittest.TestCase):
             client = project_app.app.test_client()
             with client.session_transaction() as session:
                 session["user_id"] = 1
-            response = client.post("/analyze", data={"input_text": "text to analyze"})
+            form = client.get("/analyze").get_data(as_text=True)
+            csrf_token = re.search(
+                r'type="hidden" name="csrf_token" value="([^"]+)"',
+                form,
+            ).group(1)
+            response = client.post(
+                "/analyze",
+                data={"input_text": "text to analyze", "csrf_token": csrf_token},
+            )
 
         self.assertEqual(response.status_code, 200)
         return response.get_data(as_text=True)
