@@ -258,7 +258,18 @@ body {
     gap: 0.4rem 1rem;
 }
 
+.site-nav form { margin: 0; }
+.site-nav-link {
+    border: 0;
+    padding: 0;
+    background: none;
+    color: var(--muted);
+    font: inherit;
+    cursor: pointer;
+}
+
 .site-nav a,
+.site-nav-link,
 .back-link,
 .auth-switch a,
 .link-secondary {
@@ -274,6 +285,7 @@ body {
 }
 
 .site-nav a:hover,
+.site-nav-link:hover,
 .back-link:hover,
 .auth-switch a:hover,
 .link-secondary:hover {
@@ -465,6 +477,7 @@ form.form-paper > .button--full { justify-self: stretch; }
 .error-paper .button { margin-top: 0.6rem; }
 
 .site-nav a:focus-visible,
+.site-nav-link:focus-visible,
 .back-link:focus-visible,
 .button:focus-visible,
 .auth-switch a:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }

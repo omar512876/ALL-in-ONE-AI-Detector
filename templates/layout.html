@@ -19,7 +19,10 @@
                     {% if session.get("user_id") %}
                         <a href="{{ url_for('dashboard') }}">Classrooms</a>
                         <a href="{{ url_for('analyze') }}">Analyze</a>
-                        <a href="{{ url_for('logout') }}">Log out</a>
+                        <form action="{{ url_for('logout') }}" method="post">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <button class="site-nav-link" type="submit">Log out</button>
+                        </form>
                     {% else %}
                         <a href="{{ url_for('login') }}">Log in</a>
                         <a href="{{ url_for('register') }}">Register</a>

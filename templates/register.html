@@ -10,6 +10,7 @@
     </div>
 
     <form action="{{ url_for('register') }}" method="post" class="form-paper">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <div class="field-group">
             <label for="username">Username</label>
             <input id="username" name="username" type="text" autocomplete="username" value="{{ request.form.get('username', '') }}" required>

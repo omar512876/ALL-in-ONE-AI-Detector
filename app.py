@@ -1,9 +1,11 @@
 import os
 import re
 import math
+import uuid
 from dotenv import load_dotenv
 
 from flask import Flask, flash, render_template, redirect, abort, request, session
+from flask_wtf.csrf import CSRFProtect
 import psycopg2
 
 from helpers import query, login_required, apology, auth_error_response
@@ -15,11 +17,17 @@ from detectors.bert_classifier import DistilBertDetector
 load_dotenv()
 
 app = Flask(__name__)
-app.secret_key = os.environ["SECRET_KEY"] # add secret key to env
+secret_key = os.environ.get("SECRET_KEY", "")
+if len(secret_key.encode("utf-8")) < 32:
+    raise RuntimeError(
+        "Set SECRET_KEY to at least 32 bytes of cryptographically random data."
+    )
+app.secret_key = secret_key
 
-
+app.config["DEBUG"] = False
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+CSRFProtect(app)
 
 # Pragmatic email pattern: local part, "@", domain with at least one dot
 EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$")
@@ -30,6 +38,12 @@ MAX_CHARS = 5000
 
 
 def get_or_create_teacher_id(user):
+    user_id = user.get("id")
+    try:
+        supabase_user_id = str(uuid.UUID(user_id))
+    except (AttributeError, TypeError, ValueError):
+        return None
+
     email = user.get("email")
     if not isinstance(email, str) or not email.strip():
         return None
@@ -44,13 +58,13 @@ def get_or_create_teacher_id(user):
     # password_hash is a legacy NOT NULL column; it is no longer used for authentication.
     rows = query(
         """
-        INSERT INTO teachers (email, name, password_hash)
-        VALUES (%s, %s, %s)
-        ON CONFLICT (email) DO UPDATE
+        INSERT INTO teachers (supabase_user_id, email, name, password_hash)
+        VALUES (%s, %s, %s, %s)
+        ON CONFLICT (supabase_user_id) DO UPDATE
         SET name = COALESCE(%s, teachers.name)
         RETURNING id
         """,
-        (email, insert_name, SUPABASE_AUTH_PASSWORD_MARKER, name or None),
+        (supabase_user_id, email, insert_name, SUPABASE_AUTH_PASSWORD_MARKER, name or None),
     )
     return rows[0]["id"] if rows else None
 
@@ -89,7 +103,7 @@ def add_classroom():
 
     return render_template("add_classroom.html")
 
-def get_owned_classroom(classroom_id):
+def get_owned_classroom_or_404(classroom_id):
     rows = query(
         "SELECT * FROM classrooms WHERE id = %s AND teacher_id = %s",
         (classroom_id, session["user_id"]),
@@ -102,7 +116,7 @@ def get_owned_classroom(classroom_id):
 @app.route("/classrooms/<int:classroom_id>/students/add", methods=["GET", "POST"])
 @login_required
 def add_students(classroom_id):
-    classroom = get_owned_classroom(classroom_id)
+    classroom = get_owned_classroom_or_404(classroom_id)
 
     if request.method == "POST":
         raw = request.form.get("names", "")
@@ -214,10 +228,7 @@ def register():
         except SupabaseAuthError as error:
             return auth_error_response(error, "register")
 
-        if response.get("access_token"):
-            flash("Account created. You can now log in.")
-        else:
-            flash("Check your email to confirm your account, then log in.")
+        flash("Check your email to confirm your account before logging in.")
         return redirect("/login")
 
     return render_template("register.html")
@@ -253,6 +264,8 @@ def login():
                 SupabaseAuthError("invalid_credentials"),
                 "login",
             )
+        if not (user.get("email_confirmed_at") or user.get("confirmed_at")):
+            return apology("Confirm your email address before logging in.", 403)
 
         try:
             teacher_id = get_or_create_teacher_id(user)
@@ -274,7 +287,7 @@ def login():
     return render_template("login.html")
 
 
-@app.route("/logout")
+@app.route("/logout", methods=["POST"])
 def logout():
     """Log user out"""
 

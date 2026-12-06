@@ -10,6 +10,7 @@
     </div>
 
     <form action="{{ url_for('add_classroom') }}" method="post" class="form-paper">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <div class="field-group">
             <label for="name">Classroom name</label>
             <input id="name" name="name" type="text" value="{{ request.form.get('name', '') }}" placeholder="e.g. AP English Lit" required>

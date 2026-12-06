@@ -2,6 +2,7 @@ import unittest
 from pathlib import Path
 
 from flask import Flask, render_template
+from flask_wtf.csrf import CSRFProtect
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -10,6 +11,8 @@ app = Flask(
     template_folder=str(ROOT / "templates"),
     static_folder=str(ROOT / "static"),
 )
+app.secret_key = "template-test-secret-key-at-least-32-bytes"
+CSRFProtect(app)
 for endpoint, rule in (
     ("dashboard", "/"),
     ("login", "/login"),
@@ -57,6 +60,7 @@ class FrontendTemplateTests(unittest.TestCase):
         self.assertIn('name="name"', classroom_html)
         self.assertIn('name="school_year"', classroom_html)
         self.assertIn('action="/classrooms/add"', classroom_html)
+        self.assertIn('name="csrf_token"', classroom_html)
 
         students_html = self.render(
             "add_students.html",
@@ -65,21 +69,25 @@ class FrontendTemplateTests(unittest.TestCase):
         self.assertIn("Add students to English", students_html)
         self.assertIn('name="names"', students_html)
         self.assertIn('action="/classrooms/12/students/add"', students_html)
+        self.assertIn('name="csrf_token"', students_html)
 
     def test_analyze_and_auth_forms_keep_their_post_fields(self):
         analyze_html = self.render("analyze.html")
         self.assertIn('name="input_text"', analyze_html)
         self.assertIn('action="/analyze"', analyze_html)
+        self.assertIn('name="csrf_token"', analyze_html)
 
         login_html = self.render("login.html")
         self.assertIn('name="email"', login_html)
         self.assertIn('name="password"', login_html)
         self.assertIn('action="/login"', login_html)
+        self.assertIn('name="csrf_token"', login_html)
 
         register_html = self.render("register.html")
         for field in ("username", "email", "password", "confirmation"):
             self.assertIn(f'name="{field}"', register_html)
         self.assertIn('action="/register"', register_html)
+        self.assertIn('name="csrf_token"', register_html)
 
     def test_error_page_renders_dynamic_message(self):
         html = self.render("apology.html", code=404, message="Page not found.")

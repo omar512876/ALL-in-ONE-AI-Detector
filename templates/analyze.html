@@ -9,6 +9,7 @@
     </div>
 
     <form action="{{ url_for('analyze') }}" method="post" class="form-paper analyze-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <div class="field-group">
             <label for="input_text">Text to analyze</label>
             <textarea id="input_text" name="input_text" rows="10" maxlength="5000" placeholder="Paste up to 5,000 characters" required></textarea>

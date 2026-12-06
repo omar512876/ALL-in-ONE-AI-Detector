@@ -10,6 +10,7 @@
     </div>
 
     <form action="{{ url_for('add_students', classroom_id=classroom.id) }}" method="post" class="form-paper">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <div class="field-group">
             <label for="names">Student names</label>
             <textarea id="names" name="names" rows="12" placeholder="One student name per line" required>{{ request.form.get('names', '') }}</textarea>
