@@ -9,6 +9,7 @@
 
 {% macro status_pill(status) -%}
     {%- if status == 'pending' -%}<span class="pill">Waiting for photos</span>
+    {%- elif status == 'review' -%}<span class="pill pill--info">Review OCR text</span>
     {%- elif status == 'captured' -%}<span class="pill pill--info">Ready to analyze</span>
     {%- elif status == 'analyzed' -%}<span class="pill pill--low">Analyzed</span>
     {%- elif status == 'failed' -%}<span class="pill pill--high">Could not read</span>

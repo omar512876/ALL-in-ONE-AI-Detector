@@ -10,6 +10,7 @@ import psycopg2
 from helpers import query, login_required, apology, auth_error_response
 import scoring
 from assignments import bp as assignments_bp
+from images import MAX_FILE_BYTES, MAX_PAGES_PER_STUDENT, cleanup_legacy_uploads
 from supabase_auth import SupabaseAuthError, auth_request
 from detectors.perplexity import Perplexity
 from detectors.bert_classifier import DistilBertDetector
@@ -28,8 +29,9 @@ app.secret_key = secret_key
 app.config["DEBUG"] = False
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
-# Photo uploads: several phone photos per request, each checked again in images.py
-app.config["MAX_CONTENT_LENGTH"] = 60 * 1024 * 1024
+# Allow the maximum page batch plus multipart overhead; each image has its own 5 MB limit.
+app.config["MAX_CONTENT_LENGTH"] = MAX_PAGES_PER_STUDENT * MAX_FILE_BYTES + 1024 * 1024
+cleanup_legacy_uploads(os.path.join(app.instance_path, "uploads"))
 CSRFProtect(app)
 
 # Pragmatic email pattern: local part, "@", domain with at least one dot
