@@ -7,13 +7,18 @@ from flask import Flask, flash, render_template, redirect, abort, request, sessi
 from flask_wtf.csrf import CSRFProtect
 import psycopg2
 
-from helpers import query, login_required, apology, auth_error_response
+from helpers import query, execute_many, login_required, apology, auth_error_response
 import scoring
 from assignments import bp as assignments_bp
 from api_detectors import ApiDetector, allow_teacher_call, parse_detector_url, validate_secret_key
 from detector_settings import bp as detector_settings_bp
 from images import MAX_FILE_BYTES, MAX_PAGES_PER_STUDENT, cleanup_legacy_uploads
-from supabase_auth import SupabaseAuthError, auth_request
+from supabase_auth import (
+    SupabaseAuthError,
+    auth_request,
+    delete_auth_user,
+    update_auth_user,
+)
 from detectors.perplexity import Perplexity
 from detectors.bert_classifier import DistilBertDetector
 
@@ -32,6 +37,7 @@ app.secret_key = secret_key
 app.config["DEBUG"] = False
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["APP_BASE_URL"] = os.environ.get("APP_BASE_URL", "").strip().rstrip("/")
 # Allow the maximum page batch plus multipart overhead; each image has its own 5 MB limit.
 app.config["MAX_CONTENT_LENGTH"] = MAX_PAGES_PER_STUDENT * MAX_FILE_BYTES + 1024 * 1024
 cleanup_legacy_uploads(os.path.join(app.instance_path, "uploads"))
@@ -291,10 +297,18 @@ def register():
         if len(email) > 254 or not EMAIL_RE.fullmatch(email):
             return apology("please enter a valid email address")
 
+        redirect_url = os.environ.get("SUPABASE_AUTH_REDIRECT_URL", "").strip()
+        if not redirect_url:
+            return auth_error_response(
+                SupabaseAuthError("redirect_not_configured"),
+                "register",
+            )
+
         try:
             response = auth_request(
                 "signup",
                 {"email": email, "password": password, "data": {"name": name.strip()}},
+                redirect_to=redirect_url,
             )
         except SupabaseAuthError as error:
             return auth_error_response(error, "register")
@@ -336,7 +350,12 @@ def login():
                 "login",
             )
         if not (user.get("email_confirmed_at") or user.get("confirmed_at")):
-            return apology("Confirm your email address before logging in.", 403)
+            return render_template(
+                "login.html",
+                notice="Please confirm your email address using the link we sent, then log in.",
+                password_reset=False,
+                account_deleted=False,
+            )
 
         try:
             teacher_id = get_or_create_teacher_id(user)
@@ -355,8 +374,11 @@ def login():
         flash("Successfully logged in.")
         return redirect("/")
 
-    return render_template("login.html")
-
+    return render_template(
+        "login.html",
+        password_reset=request.args.get("password_reset") == "complete",
+        account_deleted=request.args.get("account_deleted") == "complete",
+    )
 
 @app.route("/logout", methods=["POST"])
 def logout():
@@ -369,4 +391,139 @@ def logout():
     flash(f"Success !")
     return redirect("/")
 
+
+def get_signed_in_teacher():
+    rows = query(
+        "SELECT name, email, supabase_user_id FROM teachers WHERE id = %s",
+        (session["user_id"],),
+    )
+    return rows[0] if rows else None
+
+
+@app.route("/profile")
+@login_required
+def profile():
+    teacher = get_signed_in_teacher()
+    if teacher is None:
+        session.clear()
+        return apology("Your profile could not be found. Please sign in again.", 404)
+    return render_template("profile.html", teacher=teacher)
+
+
+@app.route("/profile/password-reset", methods=["POST"])
+@login_required
+def reset_password():
+    teacher = get_signed_in_teacher()
+    if teacher is None:
+        session.clear()
+        return apology("Your profile could not be found. Please sign in again.", 404)
+
+    app_base_url = app.config["APP_BASE_URL"]
+    if not app_base_url:
+        return auth_error_response(
+            SupabaseAuthError("reset_redirect_not_configured"),
+            "password_reset",
+        )
+
+    try:
+        auth_request(
+            "recover",
+            {"email": teacher["email"]},
+            redirect_to=f"{app_base_url}/password-reset",
+        )
+    except SupabaseAuthError as error:
+        return auth_error_response(error, "password_reset")
+
+    flash("If this account is eligible, Supabase will email a password reset link.")
+    return redirect("/profile")
+
+
+@app.route("/password-reset", methods=["GET", "POST"])
+def complete_password_reset():
+    if request.method == "GET":
+        token_hash = request.args.get("token_hash", "").strip()
+        if request.args.get("type") != "recovery" or not token_hash or len(token_hash) > 1024:
+            return apology("This password reset link is invalid or expired. Request a new one.", 400)
+        return render_template("password_reset.html", token_hash=token_hash)
+
+    token_hash = request.form.get("token_hash", "").strip()
+    password = request.form.get("password") or ""
+    confirmation = request.form.get("confirmation") or ""
+    if not token_hash or len(token_hash) > 1024:
+        return apology("This password reset link is invalid or expired. Request a new one.", 400)
+    if not password or password != confirmation:
+        flash("Enter matching new passwords.")
+        return render_template("password_reset.html", token_hash=token_hash), 400
+
+    try:
+        verification = auth_request(
+            "verify",
+            {"token_hash": token_hash, "type": "recovery"},
+        )
+        access_token = verification.get("access_token")
+        if not isinstance(access_token, str) or not access_token:
+            raise SupabaseAuthError("invalid_response")
+        update_auth_user(access_token, {"password": password})
+    except SupabaseAuthError as error:
+        return auth_error_response(error, "password_reset")
+
+    session.clear()
+    return redirect("/login?password_reset=complete")
+
+
+@app.route("/profile/delete", methods=["POST"])
+@login_required
+def delete_account():
+    if request.form.get("confirm_delete") != "yes":
+        flash("Confirm account deletion before continuing.")
+        return redirect("/profile")
+
+    teacher = get_signed_in_teacher()
+    if teacher is None:
+        session.clear()
+        return apology("Your profile could not be found. Please sign in again.", 404)
+
+    try:
+        supabase_user_id = str(uuid.UUID(str(teacher["supabase_user_id"])))
+    except (AttributeError, TypeError, ValueError):
+        return apology(
+            "This profile is not linked to a Supabase account and cannot be deleted here.",
+            409,
+        )
+
+    try:
+        delete_auth_user(supabase_user_id)
+    except SupabaseAuthError as error:
+        if error.status != 404:
+            return auth_error_response(error, "delete_account")
+
+    try:
+        execute_many(
+            [
+                (
+                    """
+                    DELETE FROM students
+                    WHERE classroom_id IN (
+                        SELECT id FROM classrooms WHERE teacher_id = %s
+                    )
+                    """,
+                    (session["user_id"],),
+                ),
+                ("DELETE FROM classrooms WHERE teacher_id = %s", (session["user_id"],)),
+                ("DELETE FROM teachers WHERE id = %s", (session["user_id"],)),
+            ]
+        )
+    except psycopg2.Error:
+        app.logger.exception(
+            "Local account cleanup failed after Supabase account deletion"
+        )
+        session.clear()
+        return apology(
+            "Your account can no longer sign in, but we could not finish deleting its "
+            "associated data. Contact support.",
+            503,
+        )
+
+    session.clear()
+    return redirect("/login?account_deleted=complete")
 

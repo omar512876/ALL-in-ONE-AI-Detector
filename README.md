@@ -40,14 +40,20 @@ I did it this way because the two detectors are very different inside, but the r
 2. Install the requirements: `pip install -r requirements.txt`
 3. Generate a strong Flask secret with `python -c "import secrets; print(secrets.token_hex(32))"`.
 4. Generate a Fernet key with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`.
-5. Copy `.env.example` to `.env` and set the generated `SECRET_KEY`, `DETECTOR_SECRET_KEY`, `DATABASE_URL`, `SUPABASE_URL`, and either `SUPABASE_ANON_KEY` or `SUPABASE_PUBLISHABLE_KEY`. The app rejects a missing or invalid detector key, rejects Flask secrets shorter than 32 bytes, and runs with debug disabled.
+5. Copy `.env.example` to `.env` and set the generated `SECRET_KEY`, `DETECTOR_SECRET_KEY`, `DATABASE_URL`, `SUPABASE_URL`, `APP_BASE_URL`, `SUPABASE_AUTH_REDIRECT_URL`, and either `SUPABASE_ANON_KEY` or `SUPABASE_PUBLISHABLE_KEY`. The app rejects a missing or invalid detector key, rejects Flask secrets shorter than 32 bytes, and runs with debug disabled.
 6. From the project folder, run `flask --app app run` and open the link.
 
 ## Authentication
 
-Registration and login use Supabase Auth's email/password API with the project URL and a public anon/publishable key. Get both from the Supabase project's API settings. Never put a `service_role` key in this app or expose it to a browser.
+Registration, login, and password reset use Supabase Auth's email/password API with the project URL and a public anon/publishable key. Get both from the Supabase project's API settings. Set `APP_BASE_URL` to this app's origin: use `http://127.0.0.1:5000` for local development, or the public HTTPS origin when deployed. Add both the password-reset callback URL (`APP_BASE_URL/password-reset`) and `SUPABASE_AUTH_REDIRECT_URL` to the Supabase redirect allowlist. For confirmation emails, set `SUPABASE_AUTH_REDIRECT_URL` to the desired login URL. The example environment file is configured for local development; replace both values with your public HTTPS URLs when deploying.
+
+In Supabase's Reset Password email template, link directly to the token-hash callback: `<a href="{{ .RedirectTo }}?token_hash={{ .TokenHash }}&amp;type=recovery">Reset password</a>`. The app verifies the one-time token and updates the password server-side; the temporary access token is never stored in the browser session.
+
+Account deletion uses Supabase's Auth Admin API. Configure `SUPABASE_SERVICE_ROLE_KEY` as a server-side deployment secret to enable it. This key is optional for other features, must never be committed or exposed to the browser, and must only be available to the Flask server. Without it, account deletion returns an explicit configuration error.
 
 Enable **Confirm email** in the Supabase project's Auth settings before allowing registrations. The app does not create a session unless Supabase returns an email-confirmed timestamp for the authenticated user. Keep confirmation enabled in Supabase; the application cannot change that project-level setting.
+
+Set `SUPABASE_AUTH_REDIRECT_URL` to the public login page where users should land after confirming (for example, `https://your-domain.example/login`). Add that exact URL to **Authentication → URL Configuration → Redirect URLs** in Supabase, and set the **Site URL** to your public app URL instead of localhost. The signup request passes the configured redirect to Supabase, so confirmation emails no longer use the project's localhost fallback. For local development, use a localhost URL that is also allowlisted in Supabase.
 
 The existing `teachers.id` remains the bigint referenced by `classrooms.teacher_id`. Add a nullable unique UUID column for the Supabase identity before deploying this version:
 
@@ -67,7 +73,7 @@ WHERE id = <existing-teacher-id> AND supabase_user_id IS NULL;
 
 Do not bulk-link legacy profiles by matching email. Existing accounts created with the old local password flow do not automatically exist in Supabase Auth, and their password hashes are not migrated. Verify and link each account through the controlled migration above; otherwise, create a new teacher profile only when no legacy profile conflicts with its email. The legacy `teachers.password_hash` column remains required by the existing schema but is no longer used for authentication; new profiles receive a non-password marker, while existing hashes are left unchanged.
 
-All POST forms, including login and registration, use CSRF protection. Logging out is also a CSRF-protected POST.
+Profile settings are available at `/profile`. Password-reset email and account deletion actions are CSRF-protected POSTs. Deletion requires explicit confirmation, removes the Supabase Auth user, and then removes the teacher's local students, classrooms, and teacher profile. Logging out is also a CSRF-protected POST.
 
 ### Student data and photos
 

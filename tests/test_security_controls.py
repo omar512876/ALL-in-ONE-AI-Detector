@@ -74,8 +74,12 @@ class SecurityControlTests(unittest.TestCase):
                 },
             )
 
-        self.assertEqual(response.status_code, 403)
-        self.assertIn("Confirm your email address", response.get_data(as_text=True))
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(
+            "confirm your email address",
+            response.get_data(as_text=True).lower(),
+        )
+        self.assertNotIn("Something went wrong", response.get_data(as_text=True))
         query.assert_not_called()
         with client.session_transaction() as session:
             self.assertNotIn("user_id", session)
@@ -88,6 +92,74 @@ class SecurityControlTests(unittest.TestCase):
             )
 
         self.assertEqual(response.status_code, 400)
+        auth_request.assert_not_called()
+
+    def test_profile_page_requires_login(self):
+        response = project_app.app.test_client().get("/profile")
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.headers["Location"], "/login")
+
+    def test_registration_passes_configured_email_confirmation_redirect(self):
+        client = project_app.app.test_client()
+        register_html = client.get("/register").get_data(as_text=True)
+        csrf_token = re.search(
+            r'type="hidden" name="csrf_token" value="([^"]+)"',
+            register_html,
+        ).group(1)
+        redirect_url = "https://app.example.com/login"
+
+        with (
+            patch.dict(os.environ, {"SUPABASE_AUTH_REDIRECT_URL": redirect_url}),
+            patch.object(project_app, "auth_request", return_value={"user": {}}) as auth_request,
+        ):
+            response = client.post(
+                "/register",
+                data={
+                    "username": "Teacher",
+                    "email": "teacher@example.com",
+                    "password": "valid-password",
+                    "confirmation": "valid-password",
+                    "csrf_token": csrf_token,
+                },
+            )
+
+        self.assertEqual(response.status_code, 302)
+        auth_request.assert_called_once_with(
+            "signup",
+            {
+                "email": "teacher@example.com",
+                "password": "valid-password",
+                "data": {"name": "Teacher"},
+            },
+            redirect_to=redirect_url,
+        )
+
+    def test_registration_requires_email_confirmation_redirect_configuration(self):
+        client = project_app.app.test_client()
+        register_html = client.get("/register").get_data(as_text=True)
+        csrf_token = re.search(
+            r'type="hidden" name="csrf_token" value="([^"]+)"',
+            register_html,
+        ).group(1)
+
+        with (
+            patch.dict(os.environ, {"SUPABASE_AUTH_REDIRECT_URL": ""}),
+            patch.object(project_app, "auth_request") as auth_request,
+        ):
+            response = client.post(
+                "/register",
+                data={
+                    "username": "Teacher",
+                    "email": "teacher@example.com",
+                    "password": "valid-password",
+                    "confirmation": "valid-password",
+                    "csrf_token": csrf_token,
+                },
+            )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("SUPABASE_AUTH_REDIRECT_URL", response.get_data(as_text=True))
         auth_request.assert_not_called()
 
     def test_classroom_helper_scopes_lookup_to_signed_in_teacher(self):

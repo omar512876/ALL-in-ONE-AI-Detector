@@ -69,7 +69,7 @@ class DetectorSettingsTests(unittest.TestCase):
         self.db_patch = patch.object(detector_settings, "query", self.db)
         self.db_patch.start()
         self.addCleanup(self.db_patch.stop)
-        html = self.client.get("/settings/detectors").get_data(as_text=True)
+        html = self.client.get("/settings/detectors/new").get_data(as_text=True)
         self.csrf = re.search(r'name="csrf_token" value="([^"]+)"', html).group(1)
 
     def post(self, url, data=None, **kwargs):
