@@ -1,7 +1,7 @@
 import unittest
 from pathlib import Path
 
-from flask import Flask, render_template
+from flask import Flask, render_template, session
 from flask_wtf.csrf import CSRFProtect
 
 
@@ -18,6 +18,10 @@ for endpoint, rule in (
     ("login", "/login"),
     ("register", "/register"),
     ("logout", "/logout"),
+    ("profile", "/profile"),
+    ("reset_password", "/profile/password-reset"),
+    ("complete_password_reset", "/password-reset"),
+    ("delete_account", "/profile/delete"),
     ("analyze", "/analyze"),
     ("add_classroom", "/classrooms/add"),
 ):
@@ -97,6 +101,40 @@ class FrontendTemplateTests(unittest.TestCase):
         html = self.render("apology.html", code=404, message="Page not found.")
         self.assertIn("404", html)
         self.assertIn("Page not found.", html)
+
+    def test_profile_template_uses_account_data_and_protected_actions(self):
+        html = self.render(
+            "profile.html",
+            teacher={"name": "Teacher Name", "email": "teacher@example.com"},
+        )
+
+        self.assertIn("Teacher Name", html)
+        self.assertIn("teacher@example.com", html)
+        self.assertIn('action="/profile/password-reset"', html)
+        self.assertIn('action="/profile/delete"', html)
+        self.assertIn('name="confirm_delete"', html)
+        self.assertEqual(html.count('name="csrf_token"'), 2)
+
+    def test_signed_in_navigation_includes_account_and_logout(self):
+        with app.test_request_context("/"):
+            session["user_id"] = 12
+            html = render_template("layout.html")
+
+        self.assertIn('href="/profile">Account</a>', html)
+        self.assertIn('action="/logout" method="post"', html)
+        self.assertIn('name="csrf_token"', html)
+
+    def test_password_reset_template_posts_token_with_csrf(self):
+        html = self.render(
+            "password_reset.html",
+            token_hash="one-time-token",
+        )
+
+        self.assertIn('action="/password-reset"', html)
+        self.assertIn('name="token_hash" value="one-time-token"', html)
+        self.assertIn('name="password"', html)
+        self.assertIn('name="confirmation"', html)
+        self.assertIn('name="csrf_token"', html)
 
 
 if __name__ == "__main__":

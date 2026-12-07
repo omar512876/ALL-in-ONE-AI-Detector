@@ -44,7 +44,11 @@ I did it this way because the two detectors are very different inside, but the r
 
 ## Authentication
 
-Registration and login use Supabase Auth's email/password API with the project URL and a public anon/publishable key. Get both from the Supabase project's API settings. Never put a `service_role` key in this app or expose it to a browser.
+Registration, login, and password reset use Supabase Auth's email/password API with the project URL and a public anon/publishable key. Get both from the Supabase project's API settings. Set `APP_BASE_URL` to this app's public origin and configure it as the Supabase project's Site URL and allowed redirect URL.
+
+In Supabase's Reset Password email template, link directly to the token-hash callback: `<a href="{{ .RedirectTo }}?token_hash={{ .TokenHash }}&amp;type=recovery">Reset password</a>`. The app verifies the one-time token and updates the password server-side; the temporary access token is never stored in the browser session.
+
+Account deletion uses Supabase's Auth Admin API. Configure `SUPABASE_SERVICE_ROLE_KEY` as a server-side deployment secret to enable it. This key is optional for other features, must never be committed or exposed to the browser, and must only be available to the Flask server. Without it, account deletion returns an explicit configuration error.
 
 Enable **Confirm email** in the Supabase project's Auth settings before allowing registrations. The app does not create a session unless Supabase returns an email-confirmed timestamp for the authenticated user. Keep confirmation enabled in Supabase; the application cannot change that project-level setting.
 
@@ -66,7 +70,7 @@ WHERE id = <existing-teacher-id> AND supabase_user_id IS NULL;
 
 Do not bulk-link legacy profiles by matching email. Existing accounts created with the old local password flow do not automatically exist in Supabase Auth, and their password hashes are not migrated. Verify and link each account through the controlled migration above; otherwise, create a new teacher profile only when no legacy profile conflicts with its email. The legacy `teachers.password_hash` column remains required by the existing schema but is no longer used for authentication; new profiles receive a non-password marker, while existing hashes are left unchanged.
 
-All POST forms, including login and registration, use CSRF protection. Logging out is also a CSRF-protected POST.
+Profile settings are available at `/profile`. Password-reset email and account deletion actions are CSRF-protected POSTs. Deletion requires explicit confirmation, removes the Supabase Auth user, and then removes the teacher's local students, classrooms, and teacher profile. Logging out is also a CSRF-protected POST.
 
 ### Student data and photos
 

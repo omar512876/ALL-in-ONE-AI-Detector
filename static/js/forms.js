@@ -46,4 +46,22 @@
       boxes.forEach(function (box) { box.checked = master.checked; });
     });
   });
+
+  document.querySelectorAll("form[data-delete-confirm]").forEach(function (form) {
+    var checkbox = form.querySelector('input[type="checkbox"][name="confirm_delete"]');
+    var button = form.querySelector('button[type="submit"]');
+    if (!checkbox || !button) return;
+
+    function updateButton() {
+      button.disabled = !checkbox.checked;
+    }
+
+    checkbox.addEventListener("change", updateButton);
+    form.addEventListener("submit", function (event) {
+      if (!checkbox.checked || !window.confirm(form.dataset.deleteConfirm)) {
+        event.preventDefault();
+      }
+    });
+    updateButton();
+  });
 })();
