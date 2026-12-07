@@ -4,6 +4,7 @@ import os
 import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
+from urllib.parse import parse_qs, urlsplit
 
 from supabase_auth import (
     SupabaseAuthError,
@@ -36,6 +37,30 @@ class SupabaseAuthTests(unittest.TestCase):
         self.assertEqual(request.get_header("Apikey"), "public-test-key")
         self.assertEqual(json.loads(request.data), {"email": "teacher@example.com"})
         self.assertEqual(result, {"user": {"id": "test-id"}})
+
+    @patch.dict(
+        os.environ,
+        {
+            "SUPABASE_URL": "https://example.supabase.co",
+            "SUPABASE_ANON_KEY": "public-test-key",
+        },
+    )
+    @patch("supabase_auth.urlopen")
+    def test_signup_sets_configured_email_confirmation_redirect(self, urlopen):
+        response = unittest.mock.Mock()
+        response.__enter__ = unittest.mock.Mock(return_value=response)
+        response.__exit__ = unittest.mock.Mock(return_value=False)
+        response.read.return_value = b'{"user": {"id": "test-id"}}'
+        urlopen.return_value = response
+        redirect_url = "https://app.example.com/login"
+
+        auth_request("signup", {"email": "teacher@example.com"}, redirect_to=redirect_url)
+
+        request = urlopen.call_args.args[0]
+        self.assertEqual(
+            parse_qs(urlsplit(request.full_url).query),
+            {"redirect_to": [redirect_url]},
+        )
 
     @patch.dict(
         os.environ,
@@ -86,6 +111,19 @@ class SupabaseAuthTests(unittest.TestCase):
             "https://example.supabase.co/auth/v1/recover"
             "?redirect_to=https%3A%2F%2Fapp.example.com%2Fpassword-reset",
         )
+
+    @patch.dict(
+        os.environ,
+        {
+            "SUPABASE_URL": "https://example.supabase.co",
+            "SUPABASE_ANON_KEY": "public-test-key",
+        },
+    )
+    def test_signup_rejects_non_https_redirect_urls(self):
+        with self.assertRaises(SupabaseAuthError) as raised:
+            auth_request("signup", {}, redirect_to="http://attacker.example")
+
+        self.assertEqual(raised.exception.code, "invalid_configuration")
 
     @patch.dict(
         os.environ,

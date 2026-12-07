@@ -17,6 +17,15 @@
         </div>
     </section>
 
+    <section class="card account-section" aria-labelledby="logout-title">
+        <h2 id="logout-title" class="section-title">Sign out</h2>
+        <p class="muted">End your current session on this device.</p>
+        <form action="{{ url_for('logout') }}" method="post">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="button button--secondary" type="submit">Log out</button>
+        </form>
+    </section>
+
     <section class="card account-section" aria-labelledby="password-title">
         <h2 id="password-title" class="section-title">Password security</h2>
         <p class="muted">We'll email a secure password reset link to your account address.</p>

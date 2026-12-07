@@ -228,10 +228,18 @@ def register():
         if len(email) > 254 or not EMAIL_RE.fullmatch(email):
             return apology("please enter a valid email address")
 
+        redirect_url = os.environ.get("SUPABASE_AUTH_REDIRECT_URL", "").strip()
+        if not redirect_url:
+            return auth_error_response(
+                SupabaseAuthError("redirect_not_configured"),
+                "register",
+            )
+
         try:
             response = auth_request(
                 "signup",
                 {"email": email, "password": password, "data": {"name": name.strip()}},
+                redirect_to=redirect_url,
             )
         except SupabaseAuthError as error:
             return auth_error_response(error, "register")
@@ -273,7 +281,12 @@ def login():
                 "login",
             )
         if not (user.get("email_confirmed_at") or user.get("confirmed_at")):
-            return apology("Confirm your email address before logging in.", 403)
+            return render_template(
+                "login.html",
+                notice="Please confirm your email address using the link we sent, then log in.",
+                password_reset=False,
+                account_deleted=False,
+            )
 
         try:
             teacher_id = get_or_create_teacher_id(user)
@@ -297,7 +310,6 @@ def login():
         password_reset=request.args.get("password_reset") == "complete",
         account_deleted=request.args.get("account_deleted") == "complete",
     )
-
 
 @app.route("/logout", methods=["POST"])
 def logout():

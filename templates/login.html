@@ -9,6 +9,9 @@
         <h1 class="page-title">Log in</h1>
     </div>
 
+    {% if notice %}
+        <p class="notice" role="status">{{ notice }}</p>
+    {% endif %}
     {% if password_reset %}
         <p class="notice" role="status">Your password has been updated. Log in with your new password.</p>
     {% endif %}

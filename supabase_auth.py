@@ -100,8 +100,8 @@ def auth_request(endpoint, payload, redirect_to=None):
     ):
         raise ValueError("Unsupported Supabase Auth endpoint")
     if redirect_to is not None:
-        if endpoint != "recover":
-            raise ValueError("Only password recovery supports a redirect URL")
+        if endpoint not in ("signup", "recover"):
+            raise ValueError("Redirect URLs are only supported for signup and recovery")
         if not isinstance(redirect_to, str):
             raise SupabaseAuthError("invalid_configuration")
         try:
@@ -113,8 +113,7 @@ def auth_request(endpoint, payload, redirect_to=None):
             and redirect.hostname in ("localhost", "127.0.0.1", "::1")
         )
         if (
-            redirect.scheme != "https"
-            and not is_local_http
+            (redirect.scheme != "https" and not is_local_http)
             or not redirect.netloc
             or redirect.username
             or redirect.password

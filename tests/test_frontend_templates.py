@@ -113,16 +113,16 @@ class FrontendTemplateTests(unittest.TestCase):
         self.assertIn('action="/profile/password-reset"', html)
         self.assertIn('action="/profile/delete"', html)
         self.assertIn('name="confirm_delete"', html)
-        self.assertEqual(html.count('name="csrf_token"'), 2)
+        self.assertIn('action="/logout" method="post"', html)
+        self.assertEqual(html.count('name="csrf_token"'), 3)
 
-    def test_signed_in_navigation_includes_account_and_logout(self):
+    def test_signed_in_navigation_has_account_link_but_no_logout_form(self):
         with app.test_request_context("/"):
             session["user_id"] = 12
             html = render_template("layout.html")
 
         self.assertIn('href="/profile">Account</a>', html)
-        self.assertIn('action="/logout" method="post"', html)
-        self.assertIn('name="csrf_token"', html)
+        self.assertNotIn('action="/logout"', html)
 
     def test_password_reset_template_posts_token_with_csrf(self):
         html = self.render(

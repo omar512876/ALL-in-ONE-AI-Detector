@@ -78,8 +78,9 @@ def auth_error_response(error, operation):
     ):
         if operation == "password_reset" and code == "reset_redirect_not_configured":
             return apology(
-                "Password reset is not configured. Set APP_BASE_URL to this app's "
-                "public HTTPS address.",
+                "Password reset is not configured. Set APP_BASE_URL to "
+                "http://127.0.0.1:5000 for local development or your app's public "
+                "HTTPS origin when deployed.",
                 503,
             )
         if operation == "delete_account":
@@ -93,6 +94,12 @@ def auth_error_response(error, operation):
             "SUPABASE_ANON_KEY (or SUPABASE_PUBLISHABLE_KEY) in your local .env file.",
             503,
         )
+    if code == "redirect_not_configured":
+        return apology(
+            "Email confirmation redirect is not configured. Set "
+            "SUPABASE_AUTH_REDIRECT_URL in your .env file.",
+            503,
+        )
     if code == "connection_error":
         return apology("Could not reach Supabase Auth. Check your connection and try again.", 503)
     if error.status == 429 or code in (
@@ -101,7 +108,15 @@ def auth_error_response(error, operation):
     ):
         return apology("Supabase rate limited this request. Wait a little and try again.", 429)
     if code == "email_not_confirmed":
-        return apology("Confirm your email address before logging in.", 403)
+        return (
+            render_template(
+                "login.html",
+                notice="Please confirm your email address using the link we sent, then log in.",
+                password_reset=False,
+                account_deleted=False,
+            ),
+            200,
+        )
     if code in ("invalid_credentials", "invalid_grant"):
         if operation == "login":
             return _login_auth_failure()

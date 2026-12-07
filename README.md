@@ -39,18 +39,20 @@ I did it this way because the two detectors are very different inside, but the r
 1. create and activate a virtual environment (Optional) .
 2. Install the requirements: `pip install -r requirements.txt`
 3. Generate a strong Flask secret with `python -c "import secrets; print(secrets.token_hex(32))"`.
-4. Copy `.env.example` to `.env` and set the generated `SECRET_KEY`, `DATABASE_URL`, `SUPABASE_URL`, and either `SUPABASE_ANON_KEY` or `SUPABASE_PUBLISHABLE_KEY`. The app rejects secrets shorter than 32 bytes and runs with debug disabled.
+4. Copy `.env.example` to `.env` and set the generated `SECRET_KEY`, `DATABASE_URL`, `SUPABASE_URL`, `APP_BASE_URL`, `SUPABASE_AUTH_REDIRECT_URL`, and either `SUPABASE_ANON_KEY` or `SUPABASE_PUBLISHABLE_KEY`. The app rejects secrets shorter than 32 bytes and runs with debug disabled.
 5. From the project folder, run `flask --app app run` and open the link.
 
 ## Authentication
 
-Registration, login, and password reset use Supabase Auth's email/password API with the project URL and a public anon/publishable key. Get both from the Supabase project's API settings. Set `APP_BASE_URL` to this app's public origin and configure it as the Supabase project's Site URL and allowed redirect URL.
+Registration, login, and password reset use Supabase Auth's email/password API with the project URL and a public anon/publishable key. Get both from the Supabase project's API settings. Set `APP_BASE_URL` to this app's origin: use `http://127.0.0.1:5000` for local development, or the public HTTPS origin when deployed. Add both the password-reset callback URL (`APP_BASE_URL/password-reset`) and `SUPABASE_AUTH_REDIRECT_URL` to the Supabase redirect allowlist. For confirmation emails, set `SUPABASE_AUTH_REDIRECT_URL` to the desired login URL. The example environment file is configured for local development; replace both values with your public HTTPS URLs when deploying.
 
 In Supabase's Reset Password email template, link directly to the token-hash callback: `<a href="{{ .RedirectTo }}?token_hash={{ .TokenHash }}&amp;type=recovery">Reset password</a>`. The app verifies the one-time token and updates the password server-side; the temporary access token is never stored in the browser session.
 
 Account deletion uses Supabase's Auth Admin API. Configure `SUPABASE_SERVICE_ROLE_KEY` as a server-side deployment secret to enable it. This key is optional for other features, must never be committed or exposed to the browser, and must only be available to the Flask server. Without it, account deletion returns an explicit configuration error.
 
 Enable **Confirm email** in the Supabase project's Auth settings before allowing registrations. The app does not create a session unless Supabase returns an email-confirmed timestamp for the authenticated user. Keep confirmation enabled in Supabase; the application cannot change that project-level setting.
+
+Set `SUPABASE_AUTH_REDIRECT_URL` to the public login page where users should land after confirming (for example, `https://your-domain.example/login`). Add that exact URL to **Authentication → URL Configuration → Redirect URLs** in Supabase, and set the **Site URL** to your public app URL instead of localhost. The signup request passes the configured redirect to Supabase, so confirmation emails no longer use the project's localhost fallback. For local development, use a localhost URL that is also allowlisted in Supabase.
 
 The existing `teachers.id` remains the bigint referenced by `classrooms.teacher_id`. Add a nullable unique UUID column for the Supabase identity before deploying this version:
 
