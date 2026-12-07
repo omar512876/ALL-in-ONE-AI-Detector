@@ -1,4 +1,5 @@
 -- Teacher-owned custom detector APIs. Run after the teachers table exists.
+-- Assignment tables from 001_assignments.sql are used by the optional assignment integration below.
 CREATE TABLE IF NOT EXISTS custom_detectors (
     id                BIGSERIAL PRIMARY KEY,
     teacher_id        BIGINT NOT NULL REFERENCES teachers(id) ON DELETE CASCADE,
@@ -25,6 +26,20 @@ CREATE INDEX IF NOT EXISTS custom_detectors_teacher_idx
     ON custom_detectors (teacher_id, created_at DESC);
 
 ALTER TABLE custom_detectors ENABLE ROW LEVEL SECURITY;
+
+CREATE TABLE IF NOT EXISTS assignment_detectors (
+    assignment_id      BIGINT NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
+    custom_detector_id BIGINT NOT NULL REFERENCES custom_detectors(id) ON DELETE CASCADE,
+    PRIMARY KEY (assignment_id, custom_detector_id)
+);
+
+ALTER TABLE assignment_detectors ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE submission_results
+    ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'Built-in';
+ALTER TABLE submission_results DROP CONSTRAINT IF EXISTS submission_results_pkey;
+ALTER TABLE submission_results
+    ADD CONSTRAINT submission_results_pkey PRIMARY KEY (submission_id, detector, source);
 
 CREATE TABLE IF NOT EXISTS custom_detector_limits (
     teacher_id     BIGINT PRIMARY KEY REFERENCES teachers(id) ON DELETE CASCADE,

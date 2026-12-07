@@ -12,6 +12,7 @@ from flask import (
 
 import ocr
 import scoring
+from api_detectors import ApiDetector, DetectorConfigurationError, allow_teacher_call, parse_detector_url
 from helpers import apology, execute_many, login_required, query
 from images import ImageRejected, MAX_PAGES_PER_STUDENT, decode_uploaded_image
 
@@ -122,11 +123,64 @@ def by_classroom(rows):
     ]
 
 
+def available_custom_detectors():
+    rows = query(
+        """
+        SELECT id, name, url
+        FROM custom_detectors
+        WHERE teacher_id = %s AND enabled = TRUE
+        ORDER BY name, id
+        """,
+        (session["user_id"],),
+    )
+    for row in rows:
+        try:
+            _parsed, host, _port, _local = parse_detector_url(row["url"])
+        except DetectorConfigurationError:
+            host = "invalid host"
+        row["host"] = host
+    return rows
+
+
+def selected_custom_detectors(assignment_id):
+    return query(
+        """
+        SELECT cd.*
+        FROM assignment_detectors ad
+        JOIN assignments a ON a.id = ad.assignment_id
+        JOIN custom_detectors cd ON cd.id = ad.custom_detector_id
+        WHERE ad.assignment_id = %s
+          AND a.teacher_id = %s
+          AND cd.teacher_id = %s
+          AND cd.enabled = TRUE
+        ORDER BY cd.name, cd.id
+        """,
+        (assignment_id, session["user_id"], session["user_id"]),
+    )
+
+
+def parse_detector_ids(raw_ids):
+    if len(raw_ids) > 5 or any(
+        not value.isascii() or not value.isdecimal() or len(value) > 19
+        for value in raw_ids
+    ):
+        return None
+    ids = [int(value) for value in raw_ids]
+    if (
+        any(value < 1 or value > 9223372036854775807 for value in ids)
+        or len(set(ids)) != len(ids)
+    ):
+        return None
+    return ids
+
+
 # ---------- processing ----------
 
-def process_submission(sub, detectors):
+def process_submission(sub, detectors, custom_detectors=None):
     """Analyze only the confirmed transcript. Returns (ok, message)."""
     sub_id = sub["id"]
+    failure_message = None
+    results, custom_results = [], []
     try:
         text, confidence = sub.get("ocr_text") or "", sub.get("ocr_confidence")
         from_ocr = sub["text_source"] == "ocr"
@@ -134,46 +188,81 @@ def process_submission(sub, detectors):
             raise ProcessingError("No confirmed readable text was found. Review the transcript or type it in.")
 
         results, truncated = scoring.run_detectors(detectors, text)
+        if custom_detectors is None:
+            custom_detectors = selected_custom_detectors(sub["assignment_id"])
+        for row in custom_detectors:
+            detector = ApiDetector(row)
+            if allow_teacher_call(session["user_id"]):
+                custom_results.append(detector.safe_analyze(text))
+            else:
+                limited = detector.result(error="rate limited")
+                limited["truncated"] = len(text) > detector.max_chars
+                custom_results.append(limited)
+        built_in_has_score = any(
+            not result.get("error") and scoring.usable(result.get("score"))
+            for result in results
+        )
+        summary_results = results if built_in_has_score else custom_results
         summary = scoring.summarize(
-            results, text, from_ocr=from_ocr, ocr_confidence=confidence, truncated=truncated
+            summary_results,
+            text,
+            from_ocr=from_ocr,
+            ocr_confidence=confidence,
+            truncated=truncated or (
+                not built_in_has_score
+                and any(result.get("truncated") for result in custom_results)
+            ),
         )
         if summary["band"] is None:
             raise ProcessingError("No detector returned a usable score.")
     except ProcessingError as error:
-        query(
-            "UPDATE submissions SET status = 'failed', error = %s WHERE id = %s",
-            (str(error), sub_id),
-            fetch=False,
-        )
-        return False, str(error)
+        failure_message = str(error)
 
-    statements = [
-        (
-            """
-            UPDATE submissions
-            SET status = 'analyzed', ocr_text = %s, ocr_confidence = %s, word_count = %s,
-                overall_score = %s, band = %s, confidence = %s, notes = %s,
-                error = NULL, analyzed_at = now()
-            WHERE id = %s
-            """,
-            (text, confidence, summary["words"], summary["average"], summary["band"],
-             summary["confidence"], "\n".join(summary["reasons"]), sub_id),
-        ),
-        ("DELETE FROM submission_results WHERE submission_id = %s", (sub_id,)),
-    ]
-    for r in results:
+    if failure_message:
+        statements = [
+            (
+                "UPDATE submissions SET status = 'failed', error = %s WHERE id = %s",
+                (failure_message, sub_id),
+            )
+        ]
+    else:
+        statements = [
+            (
+                """
+                UPDATE submissions
+                SET status = 'analyzed', ocr_text = %s, ocr_confidence = %s, word_count = %s,
+                    overall_score = %s, band = %s, confidence = %s, notes = %s,
+                    error = NULL, analyzed_at = now()
+                WHERE id = %s
+                """,
+                (text, confidence, summary["words"], summary["average"], summary["band"],
+                 summary["confidence"], "\n".join(summary["reasons"]), sub_id),
+            )
+        ]
+    statements.append(("DELETE FROM submission_results WHERE submission_id = %s", (sub_id,)))
+    for r in results + custom_results:
         statements.append((
-            "INSERT INTO submission_results (submission_id, detector, description, score, error) "
-            "VALUES (%s, %s, %s, %s, %s)",
-            (sub_id, r["name"], r.get("description"), r.get("score"), r.get("error")),
+            "INSERT INTO submission_results (submission_id, detector, description, score, error, source) "
+            "VALUES (%s, %s, %s, %s, %s, %s)",
+            (sub_id, r["name"], r.get("description"), r.get("score"), r.get("error"),
+             r.get("source") or "Built-in"),
         ))
     execute_many(statements)
-    return True, ""
+    return not failure_message, failure_message or ""
 
 
 def summary_from_row(sub, results):
     """Rebuild the verdict shown on a report from what was stored."""
-    scores = [float(r["score"]) for r in results if r["score"] is not None and not r["error"]]
+    built_in_results = [r for r in results if not (r.get("source") or "").startswith("Your API:")]
+    custom_results = [r for r in results if (r.get("source") or "").startswith("Your API:")]
+    built_in_scores = [
+        float(r["score"]) for r in built_in_results
+        if r["score"] is not None and not r["error"]
+    ]
+    scores = built_in_scores or [
+        float(r["score"]) for r in custom_results
+        if r["score"] is not None and not r["error"]
+    ]
     spread = round(max(scores) - min(scores), 1) if len(scores) > 1 else 0.0
     level = sub["band"]
     return {
@@ -221,9 +310,12 @@ def new():
         """,
         (session["user_id"],),
     )
+    custom_detectors = available_custom_detectors()
     if request.method == "POST":
         title = " ".join((request.form.get("title") or "").split())
         picked = {int(v) for v in request.form.getlist("classroom_ids") if v.isdecimal() and len(v) < 19}
+        raw_detector_ids = request.form.getlist("custom_detector_ids")
+        requested_detector_ids = parse_detector_ids(raw_detector_ids)
         error = None
         if not title:
             error = "Give the assignment a title."
@@ -233,10 +325,31 @@ def new():
             owned = [c["id"] for c in classrooms if c["id"] in picked]  # ignores ids that aren't yours
             if not owned:
                 error = "Choose at least one classroom."
+        picked_detectors = set()
+        if not error and requested_detector_ids is None:
+            error = "Choose only your enabled detectors."
+        elif not error and requested_detector_ids:
+            selected = query(
+                """
+                SELECT id
+                FROM custom_detectors
+                WHERE teacher_id = %s AND enabled = TRUE AND id = ANY(%s)
+                """,
+                (session["user_id"], requested_detector_ids),
+            )
+            if len(selected) != len(requested_detector_ids):
+                error = "Choose only your enabled detectors."
+            else:
+                picked_detectors = {row["id"] for row in selected}
         if error:
             flash(error)
             return render_template(
-                "assignment_new.html", classrooms=classrooms, title=title, picked=picked
+                "assignment_new.html",
+                classrooms=classrooms,
+                custom_detectors=custom_detectors,
+                title=title,
+                picked=picked,
+                picked_detectors=picked_detectors,
             ), 400
 
         rows = query(
@@ -251,14 +364,30 @@ def new():
                 INSERT INTO submissions (assignment_id, student_id)
                 SELECT l.assignment_id, s.id FROM links l JOIN students s ON s.classroom_id = l.classroom_id
                 RETURNING 1
+            ), detector_links AS (
+                INSERT INTO assignment_detectors (assignment_id, custom_detector_id)
+                SELECT a.id, cd.id
+                FROM a JOIN custom_detectors cd
+                  ON cd.id = ANY(%s) AND cd.teacher_id = %s AND cd.enabled = TRUE
+                RETURNING 1
             )
             SELECT id FROM a
             """,
-            (session["user_id"], title, owned, session["user_id"]),
+            (
+                session["user_id"], title, owned, session["user_id"],
+                list(picked_detectors), session["user_id"],
+            ),
         )
         return redirect(url_for("assignments.detail", assignment_id=rows[0]["id"]))
 
-    return render_template("assignment_new.html", classrooms=classrooms, title="", picked=set())
+    return render_template(
+        "assignment_new.html",
+        classrooms=classrooms,
+        custom_detectors=custom_detectors,
+        title="",
+        picked=set(),
+        picked_detectors=set(),
+    )
 
 
 @bp.route("/assignments/<int:assignment_id>")
@@ -557,9 +686,10 @@ def analyze_all(assignment_id):
         return redirect(url_for("assignments.detail", assignment_id=assignment_id))
 
     detectors = current_app.config["DETECTORS"]
+    custom_detectors = selected_custom_detectors(assignment_id)
     done, failed = 0, 0
     for sub in todo:
-        ok, _ = process_submission(sub, detectors)
+        ok, _ = process_submission(sub, detectors, custom_detectors)
         done += ok
         failed += not ok
     flash(f"Analyzed {done} submission(s)." + (f" {failed} could not be read; open them to fix." if failed else ""))
@@ -603,10 +733,12 @@ def student_report(assignment_id, student_id):
         flash("This student's work has not been analyzed yet.")
         return redirect(url_for("assignments.capture", assignment_id=assignment_id, student_id=student_id))
     results = query(
-        "SELECT detector AS name, description, score, error FROM submission_results "
+        "SELECT detector AS name, description, score, error, source FROM submission_results "
         "WHERE submission_id = %s ORDER BY detector",
         (sub["id"],),
     )
+    built_in_results = [r for r in results if not (r.get("source") or "").startswith("Your API:")]
+    custom_results = [r for r in results if (r.get("source") or "").startswith("Your API:")]
     history = query(
         """
         SELECT a.title, sub.overall_score, sub.band
@@ -618,7 +750,8 @@ def student_report(assignment_id, student_id):
         (student_id, session["user_id"], assignment_id),
     )
     return render_template(
-        "student_report.html", sub=sub, results=results, history=history,
+        "student_report.html", sub=sub, results=built_in_results,
+        custom_results=custom_results, history=history,
         summary=summary_from_row(sub, results), max_chars=MAX_TRANSCRIPT_CHARS,
     )
 
@@ -641,6 +774,10 @@ def save_transcript(assignment_id, student_id):
             (text, sub["id"]),
             fetch=False,
         )
-        ok, message = process_submission(sub, current_app.config["DETECTORS"])
+        ok, message = process_submission(
+            sub,
+            current_app.config["DETECTORS"],
+            selected_custom_detectors(assignment_id),
+        )
         flash("Transcript saved and re-analyzed." if ok else message)
     return redirect(url_for("assignments.student_report", assignment_id=assignment_id, student_id=student_id))

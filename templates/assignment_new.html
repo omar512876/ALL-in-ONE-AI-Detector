@@ -40,6 +40,21 @@
                 <p class="field-hint">You can leave out individual students later (for example, anyone absent).</p>
             </fieldset>
 
+            {% if custom_detectors %}
+                <fieldset class="field-group choice-group">
+                    <legend>Your detectors <span class="muted">(optional)</span></legend>
+                    <p class="field-hint">Only the detectors you select here receive each student's confirmed transcript during analysis.</p>
+                    {% for detector in custom_detectors %}
+                        <label class="choice">
+                            <input type="checkbox" name="custom_detector_ids" value="{{ detector.id }}"
+                                   {% if detector.id in picked_detectors %}checked{% endif %}>
+                            <span>{{ detector.name }} — {{ detector.host }}</span>
+                        </label>
+                        <p class="field-hint">Text checked for this assignment is sent to {{ detector.host }}. Do not use it for student work unless your school allows it.</p>
+                    {% endfor %}
+                </fieldset>
+            {% endif %}
+
             <div class="form-actions">
                 <a class="button button--secondary" href="{{ url_for('assignments.index') }}">Cancel</a>
                 <button class="button" type="submit">Create assignment</button>
