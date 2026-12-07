@@ -1,0 +1,51 @@
+-- Teacher-owned custom detector APIs. Run after the teachers table exists.
+CREATE TABLE IF NOT EXISTS custom_detectors (
+    id                BIGSERIAL PRIMARY KEY,
+    teacher_id        BIGINT NOT NULL REFERENCES teachers(id) ON DELETE CASCADE,
+    name              TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 60),
+    description       TEXT NOT NULL DEFAULT '' CHECK (length(description) <= 200),
+    url               TEXT NOT NULL,
+    auth_type         TEXT NOT NULL DEFAULT 'none' CHECK (auth_type IN ('none', 'bearer', 'header')),
+    auth_header_name  TEXT,
+    secret_encrypted  TEXT,
+    request_format    TEXT NOT NULL DEFAULT 'json' CHECK (request_format IN ('json', 'form')),
+    text_field        TEXT NOT NULL,
+    extra_body        JSONB NOT NULL DEFAULT '{}'::jsonb,
+    score_path        TEXT NOT NULL,
+    score_scale       TEXT NOT NULL DEFAULT '0-1' CHECK (score_scale IN ('0-1', '0-100')),
+    invert            BOOLEAN NOT NULL DEFAULT FALSE,
+    max_chars         INTEGER NOT NULL DEFAULT 5000 CHECK (max_chars BETWEEN 1 AND 20000),
+    timeout_s         INTEGER NOT NULL DEFAULT 20 CHECK (timeout_s BETWEEN 1 AND 30),
+    enabled           BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (teacher_id, name)
+);
+
+CREATE INDEX IF NOT EXISTS custom_detectors_teacher_idx
+    ON custom_detectors (teacher_id, created_at DESC);
+
+ALTER TABLE custom_detectors ENABLE ROW LEVEL SECURITY;
+
+CREATE OR REPLACE FUNCTION enforce_custom_detector_limit()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $$
+BEGIN
+    PERFORM pg_advisory_xact_lock(
+        hashtextextended('custom-detector-limit:' || NEW.teacher_id::text, 0)
+    );
+    IF TG_OP = 'INSERT'
+       AND (SELECT count(*) FROM public.custom_detectors WHERE teacher_id = NEW.teacher_id) >= 5 THEN
+        RAISE EXCEPTION 'A teacher may save at most five custom detectors'
+            USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS custom_detectors_limit ON custom_detectors;
+CREATE TRIGGER custom_detectors_limit
+    BEFORE INSERT ON custom_detectors
+    FOR EACH ROW EXECUTE FUNCTION enforce_custom_detector_limit();
