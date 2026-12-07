@@ -76,6 +76,12 @@ def auth_error_response(error, operation):
             "SUPABASE_ANON_KEY (or SUPABASE_PUBLISHABLE_KEY) in your local .env file.",
             503,
         )
+    if code == "redirect_not_configured":
+        return apology(
+            "Email confirmation redirect is not configured. Set "
+            "SUPABASE_AUTH_REDIRECT_URL in your .env file.",
+            503,
+        )
     if code == "connection_error":
         return apology("Could not reach Supabase Auth. Check your connection and try again.", 503)
     if error.status == 429 or code in (
@@ -84,7 +90,13 @@ def auth_error_response(error, operation):
     ):
         return apology("Supabase rate limited this request. Wait a little and try again.", 429)
     if code == "email_not_confirmed":
-        return apology("Confirm your email address before logging in.", 403)
+        return (
+            render_template(
+                "login.html",
+                notice="Please confirm your email address using the link we sent, then log in.",
+            ),
+            200,
+        )
     if code in ("invalid_credentials", "invalid_grant"):
         return _login_auth_failure()
     if code in ("user_already_exists", "user_already_registered", "email_exists"):

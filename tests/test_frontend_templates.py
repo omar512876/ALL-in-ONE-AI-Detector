@@ -15,6 +15,7 @@ app.secret_key = "template-test-secret-key-at-least-32-bytes"
 CSRFProtect(app)
 for endpoint, rule in (
     ("dashboard", "/"),
+    ("account", "/account"),
     ("login", "/login"),
     ("register", "/register"),
     ("logout", "/logout"),
@@ -97,6 +98,19 @@ class FrontendTemplateTests(unittest.TestCase):
         html = self.render("apology.html", code=404, message="Page not found.")
         self.assertIn("404", html)
         self.assertIn("Page not found.", html)
+
+    def test_logout_is_only_shown_on_account_page_not_in_navigation(self):
+        with app.test_request_context("/"):
+            from flask import session
+
+            session["user_id"] = 1
+            navigation = render_template("layout.html")
+            account_html = render_template("account.html")
+
+        self.assertIn('href="/account">Account</a>', navigation)
+        self.assertNotIn('action="/logout"', navigation)
+        self.assertIn('action="/logout"', account_html)
+        self.assertIn('name="csrf_token"', account_html)
 
 
 if __name__ == "__main__":

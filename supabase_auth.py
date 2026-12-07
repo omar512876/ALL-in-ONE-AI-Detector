@@ -1,7 +1,7 @@
 import json
 import os
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 
 
@@ -32,7 +32,7 @@ def _error_code(error_body):
     return "request_rejected"
 
 
-def auth_request(endpoint, payload):
+def auth_request(endpoint, payload, redirect_to=None):
     base_url = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
     anon_key = (
         os.environ.get("SUPABASE_ANON_KEY")
@@ -61,8 +61,33 @@ def auth_request(endpoint, payload):
     if endpoint not in ("signup", "token?grant_type=password"):
         raise ValueError("Unsupported Supabase Auth endpoint")
 
+    if redirect_to is not None:
+        if endpoint != "signup":
+            raise ValueError("Redirect URLs are only supported for Supabase signup")
+        try:
+            redirect_url = urlsplit(redirect_to)
+        except ValueError:
+            raise SupabaseAuthError("invalid_configuration") from None
+        is_local_http = (
+            redirect_url.scheme == "http"
+            and redirect_url.hostname in ("localhost", "127.0.0.1", "::1")
+        )
+        if (
+            (redirect_url.scheme != "https" and not is_local_http)
+            or not redirect_url.netloc
+            or redirect_url.username
+            or redirect_url.password
+            or redirect_url.fragment
+        ):
+            raise SupabaseAuthError("invalid_configuration")
+
+    url = f"{base_url}/auth/v1/{endpoint}"
+    if redirect_to is not None:
+        separator = "&" if "?" in endpoint else "?"
+        url += f"{separator}{urlencode({'redirect_to': redirect_to})}"
+
     request = Request(
-        f"{base_url}/auth/v1/{endpoint}",
+        url,
         data=json.dumps(payload).encode("utf-8"),
         headers={
             "apikey": anon_key,
