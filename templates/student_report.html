@@ -24,7 +24,12 @@
         </section>
     {% endif %}
 
-    {{ detector_rows(results) }}
+    {% if results %}
+        {{ detector_rows(results) }}
+    {% endif %}
+    {% if custom_results %}
+        {{ detector_rows(custom_results, "Your detectors", "student-your-detectors-title") }}
+    {% endif %}
 
     {% if history %}
         <section class="results-section" aria-labelledby="history-title">

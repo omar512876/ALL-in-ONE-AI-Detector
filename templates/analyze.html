@@ -17,6 +17,19 @@
                       placeholder="Paste up to 5,000 characters"></textarea>
             <p class="field-hint"><span id="word-count" aria-live="polite">0 words</span> · 150+ words give a steadier reading. English only.</p>
         </div>
+        {% if custom_detectors %}
+            <fieldset class="choice-group">
+                <legend>Your detectors <span class="muted">(optional)</span></legend>
+                <p class="field-hint">Only selected detectors receive this text. Each selection is unchecked by default.</p>
+                {% for detector in custom_detectors %}
+                    <label class="choice">
+                        <input type="checkbox" name="custom_detector_ids" value="{{ detector.id }}">
+                        <span>{{ detector.name }} — {{ detector.host }}</span>
+                    </label>
+                    <p class="field-hint">Text you check with this detector is sent to {{ detector.host }}. Do not use it for student work unless your school allows it.</p>
+                {% endfor %}
+            </fieldset>
+        {% endif %}
         <button class="button" type="submit">Check text</button>
     </form>
 {% endblock %}

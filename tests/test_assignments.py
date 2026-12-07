@@ -3,7 +3,7 @@ import os
 import re
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from PIL import Image
 
@@ -14,6 +14,7 @@ with (
     patch.object(Perplexity, "__init__", lambda self: None),
     patch.object(DistilBertDetector, "__init__", lambda self: None),
     patch.dict(os.environ, {"SECRET_KEY": "assignments-test-secret-key-at-least-32-bytes"}, clear=False),
+    patch.dict(os.environ, {"DETECTOR_SECRET_KEY": "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA="}, clear=False),
 ):
     import app as project_app
     import assignments
@@ -56,7 +57,8 @@ class Base(unittest.TestCase):
         self.client = project_app.app.test_client()
         with self.client.session_transaction() as session:
             session["user_id"] = 1
-        page = self.client.get("/analyze").get_data(as_text=True)
+        with patch.object(project_app, "query", return_value=[]):
+            page = self.client.get("/analyze").get_data(as_text=True)
         self.csrf = re.search(r'name="csrf_token" value="([^"]+)"', page).group(1)
 
     def post(self, url, data=None, **kwargs):
@@ -119,7 +121,62 @@ class NewAssignmentTests(Base):
         self.assertEqual(response.status_code, 302)
         self.assertTrue(response.headers["Location"].endswith("/assignments/42"))
         _, params = db.ran("INSERT INTO assignments")[0]
-        self.assertEqual(params, (1, "Essay: climate", [1], 1))  # title tidied, classroom 99 dropped
+        self.assertEqual(params, (1, "Essay: climate", [1], 1, [], 1))  # foreign classroom ignored
+
+    def test_assignment_custom_detector_is_explicit_and_shows_destination_notice(self):
+        detectors = [{
+            "id": 3, "name": "School API", "url": "https://detector.example/score",
+        }]
+        db = FakeDB(("FROM classrooms c", self.CLASSROOMS), ("FROM custom_detectors", detectors))
+        with patch.object(assignments, "query", db):
+            html = self.client.get("/assignments/new").get_data(as_text=True)
+        self.assertIn('name="custom_detector_ids" value="3"', html)
+        self.assertNotIn('name="custom_detector_ids" value="3" checked', html)
+        self.assertIn("Text checked for this assignment is sent to detector.example", html)
+        self.assertIn("Do not use it for student work unless your school allows it.", html)
+
+    def test_selected_owned_detector_is_linked_and_foreign_detector_is_rejected(self):
+        detector = {"id": 3, "name": "School API", "url": "https://detector.example/score"}
+        db = FakeDB(
+            ("SELECT id FROM custom_detectors", [{"id": 3}]),
+            ("FROM classrooms c", self.CLASSROOMS),
+            ("FROM custom_detectors", [detector]),
+            ("INSERT INTO assignments", [{"id": 42}]),
+        )
+        with patch.object(assignments, "query", db):
+            response = self.post("/assignments/new", {
+                "title": "Essay", "classroom_ids": ["1"], "custom_detector_ids": ["3"],
+            })
+        self.assertEqual(response.status_code, 302)
+        sql, params = db.ran("INSERT INTO assignments")[0]
+        self.assertIn("INSERT INTO assignment_detectors", sql)
+        self.assertIn([3], params)
+        self.assertEqual(params[-1], 1)
+
+        foreign = FakeDB(
+            ("id = ANY(%s)", []),
+            ("FROM classrooms c", self.CLASSROOMS),
+            ("FROM custom_detectors", [detector]),
+        )
+        with patch.object(assignments, "query", foreign):
+            rejected = self.post("/assignments/new", {
+                "title": "Essay", "classroom_ids": ["1"], "custom_detector_ids": ["3"],
+            })
+        self.assertEqual(rejected.status_code, 400)
+        self.assertIn("Choose only your enabled detectors.", rejected.get_data(as_text=True))
+        self.assertEqual(foreign.ran("INSERT INTO assignments"), [])
+
+        too_many = FakeDB(
+            ("FROM classrooms c", self.CLASSROOMS),
+            ("FROM custom_detectors", [detector]),
+        )
+        with patch.object(assignments, "query", too_many):
+            rejected = self.post("/assignments/new", {
+                "title": "Essay", "classroom_ids": ["1"],
+                "custom_detector_ids": ["1", "2", "3", "4", "5", "6"],
+            })
+        self.assertEqual(rejected.status_code, 400)
+        self.assertEqual(too_many.ran("INSERT INTO assignments"), [])
 
 
     def test_odd_unicode_digits_in_classroom_ids_do_not_crash(self):
@@ -483,6 +540,107 @@ class ProcessingTests(Base):
         self.assertIn("DELETE FROM submission_results", statements[1][0])
         self.assertEqual(len([s for s in statements if "INSERT INTO submission_results" in s[0]]), 2)
 
+    def test_selected_custom_detector_runs_once_and_snapshots_name_and_host(self):
+        custom_row = {
+            "id": 3, "name": "School API", "description": "Custom score",
+            "url": "https://old.example/score", "auth_type": "none",
+            "auth_header_name": None, "secret_encrypted": None, "request_format": "json",
+            "text_field": "text", "extra_body": {}, "score_path": "score",
+            "score_scale": "0-1", "invert": False, "max_chars": 20000, "timeout_s": 20,
+        }
+        custom = self.Det(99)
+        custom.name = "School API"
+        custom.description = "Custom score"
+        custom.safe_analyze = Mock(return_value={
+            "name": "School API", "description": "Custom score",
+            "source": "Your API: old.example", "score": 99, "error": None,
+        })
+        sub = dict(SUB, text_source="manual", ocr_text=self.ENGLISH, assignment_id=5)
+        with project_app.app.test_request_context("/"):
+            from flask import session
+            session["user_id"] = 1
+            with (
+                patch.object(assignments, "query", FakeDB()),
+                patch.object(assignments, "execute_many") as many,
+                patch.object(assignments, "selected_custom_detectors", return_value=[custom_row]),
+                patch.object(assignments, "ApiDetector", return_value=custom) as create_detector,
+                patch.object(assignments, "allow_teacher_call", return_value=True),
+            ):
+                ok, _ = assignments.process_submission(sub, [self.Det(80), self.Det(70)])
+        self.assertTrue(ok)
+        create_detector.assert_called_once_with(custom_row)
+        statements = many.call_args.args[0]
+        inserts = [statement for statement in statements if "INSERT INTO submission_results" in statement[0]]
+        self.assertEqual(len(inserts), 3)
+        custom_insert = inserts[-1]
+        self.assertEqual(custom_insert[1][1:], (
+            "School API", "Custom score", 99, None, "Your API: old.example",
+        ))
+        self.assertEqual(statements[0][1][3], 75.0)  # custom 99 does not change the built-in verdict
+        custom.safe_analyze.assert_called_once_with(self.ENGLISH)
+
+    def test_custom_detector_is_fallback_only_when_builtins_have_no_scores(self):
+        custom_row = {
+            "id": 3, "name": "School API", "description": "",
+            "url": "https://detector.example/score", "auth_type": "none",
+            "auth_header_name": None, "secret_encrypted": None, "request_format": "json",
+            "text_field": "text", "extra_body": {}, "score_path": "score",
+            "score_scale": "0-1", "invert": False, "max_chars": 20000, "timeout_s": 20,
+        }
+        custom = self.Det(82)
+        custom.safe_analyze = lambda text: {
+            "name": "School API", "description": "",
+            "source": "Your API: detector.example", "score": 82, "error": None,
+        }
+        sub = dict(SUB, text_source="manual", ocr_text=self.ENGLISH, assignment_id=5)
+        with project_app.app.test_request_context("/"):
+            from flask import session
+            session["user_id"] = 1
+            with (
+                patch.object(assignments, "query", FakeDB()),
+                patch.object(assignments, "execute_many") as many,
+                patch.object(assignments, "selected_custom_detectors", return_value=[custom_row]),
+                patch.object(assignments, "ApiDetector", return_value=custom),
+                patch.object(assignments, "allow_teacher_call", return_value=True),
+            ):
+                ok, _ = assignments.process_submission(sub, [self.Det(None)])
+        self.assertTrue(ok)
+        self.assertEqual(many.call_args.args[0][0][1][3], 82.0)
+
+    def test_custom_detector_failure_is_saved_when_no_detector_scores(self):
+        custom_row = {
+            "id": 3, "name": "School API", "description": "",
+            "url": "https://detector.example/score", "auth_type": "none",
+            "auth_header_name": None, "secret_encrypted": None, "request_format": "json",
+            "text_field": "text", "extra_body": {}, "score_path": "score",
+            "score_scale": "0-1", "invert": False, "max_chars": 20000, "timeout_s": 20,
+        }
+        custom = self.Det(None)
+        custom.safe_analyze = Mock(return_value={
+            "name": "School API", "description": "",
+            "source": "Your API: detector.example", "score": None, "error": "HTTP 503",
+        })
+        sub = dict(SUB, text_source="manual", ocr_text=self.ENGLISH, assignment_id=5)
+        with project_app.app.test_request_context("/"):
+            from flask import session
+            session["user_id"] = 1
+            with (
+                patch.object(assignments, "query", FakeDB()),
+                patch.object(assignments, "execute_many") as many,
+                patch.object(assignments, "selected_custom_detectors", return_value=[custom_row]),
+                patch.object(assignments, "ApiDetector", return_value=custom),
+                patch.object(assignments, "allow_teacher_call", return_value=True),
+            ):
+                ok, message = assignments.process_submission(sub, [self.Det(None)])
+        self.assertFalse(ok)
+        self.assertEqual(message, "No detector returned a usable score.")
+        statements = many.call_args.args[0]
+        self.assertIn("status = 'failed'", statements[0][0])
+        custom_insert = next(s for s in statements if "INSERT INTO submission_results" in s[0] and s[1][1] == "School API")
+        self.assertEqual(custom_insert[1][1:], (
+            "School API", "", None, "HTTP 503", "Your API: detector.example",
+        ))
+
     def test_confirmed_ocr_text_is_analyzed_without_running_ocr_again(self):
         detector = self.Det(80)
         sub = dict(SUB, text_source="ocr", ocr_text=self.ENGLISH, ocr_confidence=35.0)
@@ -500,10 +658,12 @@ class ProcessingTests(Base):
             (ok, message), db, many = self.run_process(dict(SUB), [detector])
         self.assertFalse(ok)
         self.assertIn("No confirmed readable text", message)
-        self.assertEqual(db.ran("SET status = 'failed'")[0][1], (message, 7))
+        statements = many.call_args.args[0]
+        self.assertEqual(statements[0][1], (message, 7))
+        self.assertIn("status = 'failed'", statements[0][0])
+        self.assertFalse(any("INSERT INTO submission_results" in sql for sql, _ in statements))
         self.assertEqual(detector.received, [])
         extract_text.assert_not_called()
-        many.assert_not_called()
 
     def test_empty_text_fails_instead_of_scoring_nothing(self):
         (ok, message), _, _ = self.run_process(dict(SUB, text_source="manual", ocr_text="   "), [self.Det(80)])
@@ -549,8 +709,8 @@ class ReportTests(Base):
                    ocr_confidence=88.0)
         db = FakeDB(  # most specific fragments first: FakeDB answers with the first match
             ("a.title, sub.overall_score", [{"title": "Quiz 1", "overall_score": 20, "band": "low"}]),
-            ("FROM submission_results", [{"name": "A", "description": "d", "score": 90, "error": None},
-                                          {"name": "B", "description": "d", "score": 74, "error": None}]),
+            ("FROM submission_results", [{"name": "A", "description": "d", "score": 90, "error": None, "source": "Built-in"},
+                                          {"name": "B", "description": "d", "score": 74, "error": None, "source": "Built-in"}]),
             ("FROM submission_pages", [{"id": 1, "page_no": 1}]),
             ("FROM submissions sub", [sub]),
         )
@@ -564,6 +724,24 @@ class ReportTests(Base):
         self.assertIn("Some text.", html)
         self.assertNotIn("/pages/1/image", html)
         self.assertNotIn("<img", html)
+
+    def test_student_report_separates_custom_results_and_keeps_saved_host(self):
+        sub = dict(SUB, status="analyzed", band="high", overall_score=80, confidence="moderate",
+                   word_count=200, notes="", ocr_text="Saved transcript.", ocr_confidence=90)
+        db = FakeDB(
+            ("FROM submission_results", [
+                {"name": "School API", "description": "Saved description", "score": 70, "error": None,
+                 "source": "Your API: saved.example"},
+                {"name": "Builtin", "description": "", "score": 80, "error": None, "source": "Built-in"},
+            ]),
+            ("FROM submissions sub", [sub]),
+        )
+        with patch.object(assignments, "query", db):
+            html = self.client.get("/assignments/5/students/9/report").get_data(as_text=True)
+        self.assertIn("Your detectors", html)
+        self.assertIn("School API", html)
+        self.assertIn("Your API: saved.example", html)
+        self.assertIn("What each detector found", html)
 
     def test_student_report_redirects_to_capture_until_analyzed(self):
         with patch.object(assignments, "query", FakeDB(("FROM submissions sub", [dict(SUB, status="captured")]))):

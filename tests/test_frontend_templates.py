@@ -24,6 +24,7 @@ for endpoint, rule in (
     ("delete_account", "/profile/delete"),
     ("analyze", "/analyze"),
     ("add_classroom", "/classrooms/add"),
+    ("detector_settings.index", "/settings/detectors"),
 ):
     app.add_url_rule(rule, endpoint=endpoint, view_func=lambda: "")
 for endpoint, rule in (("assignments.index", "/assignments"), ("assignments.new", "/assignments/new")):
@@ -116,12 +117,13 @@ class FrontendTemplateTests(unittest.TestCase):
         self.assertIn('action="/logout" method="post"', html)
         self.assertEqual(html.count('name="csrf_token"'), 3)
 
-    def test_signed_in_navigation_has_account_link_but_no_logout_form(self):
+    def test_signed_in_navigation_has_account_and_detector_links_without_logout_form(self):
         with app.test_request_context("/"):
             session["user_id"] = 12
             html = render_template("layout.html")
 
         self.assertIn('href="/profile">Account</a>', html)
+        self.assertIn('href="/settings/detectors">Your detectors</a>', html)
         self.assertNotIn('action="/logout"', html)
 
     def test_password_reset_template_posts_token_with_csrf(self):

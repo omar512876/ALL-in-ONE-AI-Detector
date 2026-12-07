@@ -39,8 +39,9 @@ I did it this way because the two detectors are very different inside, but the r
 1. create and activate a virtual environment (Optional) .
 2. Install the requirements: `pip install -r requirements.txt`
 3. Generate a strong Flask secret with `python -c "import secrets; print(secrets.token_hex(32))"`.
-4. Copy `.env.example` to `.env` and set the generated `SECRET_KEY`, `DATABASE_URL`, `SUPABASE_URL`, `APP_BASE_URL`, `SUPABASE_AUTH_REDIRECT_URL`, and either `SUPABASE_ANON_KEY` or `SUPABASE_PUBLISHABLE_KEY`. The app rejects secrets shorter than 32 bytes and runs with debug disabled.
-5. From the project folder, run `flask --app app run` and open the link.
+4. Generate a Fernet key with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`.
+5. Copy `.env.example` to `.env` and set the generated `SECRET_KEY`, `DETECTOR_SECRET_KEY`, `DATABASE_URL`, `SUPABASE_URL`, `APP_BASE_URL`, `SUPABASE_AUTH_REDIRECT_URL`, and either `SUPABASE_ANON_KEY` or `SUPABASE_PUBLISHABLE_KEY`. The app rejects a missing or invalid detector key, rejects Flask secrets shorter than 32 bytes, and runs with debug disabled.
+6. From the project folder, run `flask --app app run` and open the link.
 
 ## Authentication
 
@@ -78,6 +79,24 @@ Profile settings are available at `/profile`. Password-reset email and account d
 
 The app stores student names and confirmed assignment text in the configured database. Assignment images are validated and processed by the locally installed Tesseract OCR engine using request-scoped temporary data; they are not saved to the database or a persistent storage service. Request upload streams are closed after OCR, including when processing fails. Only page text is temporarily stored while the teacher reviews it; after confirmation, that page-level staging data is removed and the single confirmed transcript is retained with the detection results. No third-party OCR service receives student work. Review applicable student-data protection requirements before collecting children's work.
 
+### Custom detector APIs
+
+Apply `migrations/002_api_detectors.sql` after the `teachers` table and `001_assignments.sql`. This API migration is separate from `002_temporary_ocr.sql`; both files have the `002_` prefix and can be applied independently. It creates teacher-owned tables with row-level security enabled and a database trigger that enforces the five-detector limit.
+
+Set `DETECTOR_SECRET_KEY` in `.env` to the URL-safe Fernet key generated above. Authentication values are encrypted before storage and are never shown in the settings pages. If the key is rotated, previously saved values cannot be decrypted; edit each affected detector and re-enter its key. The app displays this state without failing to start.
+
+Open **Your detectors** to save an HTTPS endpoint, authentication method, request format, text-field name, optional static JSON fields, response score path, score scale, and whether to invert the score. A path such as `result.ai_probability` reads nested JSON keys; `scores[0].ai` reads the first array item. Paths accept keys and numeric array indexes only. Scores are validated and converted to 0-100.
+
+Custom APIs are not called unless selected on **Quick check**. Selection is unchecked by default; each selected API receives one request with at most its configured first `max_chars` characters. Built-in detectors remain chunked and determine the overall verdict whenever they return a usable score. Custom results are shown separately and do not affect that verdict unless all built-in detectors fail to score.
+
+On **New assignment**, teachers can also opt in to enabled custom detectors. The selection applies to that assignment's confirmed submissions; leaving every option unchecked sends no assignment text to a custom API. Disabling a detector prevents later assignment analysis from calling it. Each stored submission result snapshots the detector name and API host, so past reports remain understandable after its settings are changed or it is deleted.
+
+**Privacy:** text is sent to the configured API host whenever a teacher tests a connection or selects that detector for Quick check or an assignment. The settings, Quick check, and assignment pages show the destination host and remind teachers not to send student work unless their school allows it. The connection test sends a fixed, non-student 200-word sample.
+
+The HTTP client accepts HTTPS on port 443, validates DNS answers and connects to the validated IP while retaining the original host and TLS SNI. It blocks private/reserved destinations, Supabase and database hosts, credentials in URLs, and redirects; proxy environment variables are ignored. `ALLOW_INSECURE_DETECTOR_URLS=1` permits HTTP and nonstandard ports only for `localhost` during local development. Responses are limited to 1 MB, requests time out after at most 30 seconds, and a process-local sliding-window limit allows 10 test/analyze API calls per teacher per minute. This counter resets on restart and applies separately in each application worker.
+
+Run the API migration on every deployment before enabling this feature. The migration is idempotent and can be run again safely.
+
 The first time you start it, it downloads GPT-2 and DistilBERT from Hugging Face. That takes a few minutes and a few hundred MB, so you need internet for the first run. After that it uses the cached files. It also takes a few seconds to start because both models are loaded into memory.
 
 ## Quick check and assignments
@@ -86,10 +105,10 @@ The first time you start it, it downloads GPT-2 and DistilBERT from Hugging Face
 
 **Assignments** (`/assignments`) are for checking a whole class's work:
 
-1. Give the assignment a title and choose the classrooms.
+1. Give the assignment a title, choose the classrooms, and optionally select enabled custom detectors. Only selected APIs receive each student's confirmed transcript.
 2. Upload or take JPEG, PNG, or WebP photos (up to 5 MB each), or type or paste the text. Images are OCR-processed immediately and then discarded.
 3. Review the extracted text in upload order. Correct mistakes, remove or replace pages as needed, and confirm the transcript.
-4. Press *Analyze*. Only the confirmed text is checked by the existing detectors, and the result is stored.
+4. Press *Analyze* to run the built-ins and selected APIs; each custom API gets one capped request per submission.
 5. Read the class report (overall result, who is worth a closer look, a table per classroom) and open any student for details, their other assignments, and the text that was analyzed. If OCR misread something, fix the text and re-analyze.
 
 Results are shown as bands (*Nothing stood out*, *Inconclusive*, *Worth a closer look*) with a confidence level, not as a probability. Confidence goes down for short text, for detectors that disagree, for text that does not look like English, and for photos that were hard to read.

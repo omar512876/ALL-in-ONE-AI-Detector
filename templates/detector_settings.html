@@ -1,0 +1,55 @@
+{% extends "layout.html" %}
+
+{% block title %}Your detectors{% endblock %}
+
+{% block main %}
+    <div class="page-heading page-heading--row">
+        <div>
+            <h1 class="page-title">Your detectors</h1>
+            <p class="lead">Connect an API you trust and choose it explicitly for each Quick check.</p>
+        </div>
+        {% if detectors|length < max_detectors %}
+            <a class="button" href="{{ url_for('detector_settings.create') }}">Add detector</a>
+        {% endif %}
+    </div>
+
+    <p class="notice" role="note">Text you check with a detector is sent to its API host. Do not use it for student work unless your school allows it.</p>
+
+    {% if detectors %}
+        <section class="detector-list" aria-label="Saved detectors">
+            {% for detector in detectors %}
+                <article class="card detector-row">
+                    <div class="detector-head">
+                        <div>
+                            <h2 class="card-title">{{ detector.name }}</h2>
+                            <p class="muted">Your API: {{ detector.host }}</p>
+                        </div>
+                        <p class="field-hint">Text you check with this detector is sent to {{ detector.host }}. Do not use it for student work unless your school allows it.</p>
+                        <span class="pill {{ 'pill--low' if detector.enabled else 'pill--muted' }}">
+                            {{ 'Enabled' if detector.enabled else 'Disabled' }}
+                        </span>
+                    </div>
+                    {% if detector.description %}<p>{{ detector.description }}</p>{% endif %}
+                    <p class="muted">{{ detector.request_format|upper }} · {{ detector.max_chars }} characters · {{ detector.timeout_s }} second timeout</p>
+                    <div class="form-actions form-actions--start">
+                        <a class="button button--secondary button--small" href="{{ url_for('detector_settings.edit', detector_id=detector.id) }}">Edit and test</a>
+                        <form action="{{ url_for('detector_settings.toggle', detector_id=detector.id) }}" method="post">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <button class="button button--secondary button--small" type="submit">{{ 'Disable' if detector.enabled else 'Enable' }}</button>
+                        </form>
+                        <form action="{{ url_for('detector_settings.delete', detector_id=detector.id) }}" method="post">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <button class="button button--secondary button--small" type="submit">Delete</button>
+                        </form>
+                    </div>
+                </article>
+            {% endfor %}
+        </section>
+    {% else %}
+        <section class="empty-state">
+            <h2>No custom detectors yet</h2>
+            <p class="muted">You can save up to {{ max_detectors }} APIs. They are never called by Quick check unless you select them.</p>
+            <a class="button" href="{{ url_for('detector_settings.create') }}">Add your first detector</a>
+        </section>
+    {% endif %}
+{% endblock %}

@@ -12,6 +12,7 @@ with (
     patch.object(Perplexity, "__init__", lambda self: None),
     patch.object(DistilBertDetector, "__init__", lambda self: None),
     patch.dict(os.environ, {"SECRET_KEY": "security-test-secret-key-at-least-32-bytes"}, clear=False),
+    patch.dict(os.environ, {"DETECTOR_SECRET_KEY": "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA="}, clear=False),
 ):
     import app as project_app
 
