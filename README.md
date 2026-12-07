@@ -39,8 +39,9 @@ I did it this way because the two detectors are very different inside, but the r
 1. create and activate a virtual environment (Optional) .
 2. Install the requirements: `pip install -r requirements.txt`
 3. Generate a strong Flask secret with `python -c "import secrets; print(secrets.token_hex(32))"`.
-4. Copy `.env.example` to `.env` and set the generated `SECRET_KEY`, `DATABASE_URL`, `SUPABASE_URL`, and either `SUPABASE_ANON_KEY` or `SUPABASE_PUBLISHABLE_KEY`. The app rejects secrets shorter than 32 bytes and runs with debug disabled.
-5. From the project folder, run `flask --app app run` and open the link.
+4. Generate a Fernet key with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`.
+5. Copy `.env.example` to `.env` and set the generated `SECRET_KEY`, `DETECTOR_SECRET_KEY`, `DATABASE_URL`, `SUPABASE_URL`, and either `SUPABASE_ANON_KEY` or `SUPABASE_PUBLISHABLE_KEY`. The app rejects a missing or invalid detector key, rejects Flask secrets shorter than 32 bytes, and runs with debug disabled.
+6. From the project folder, run `flask --app app run` and open the link.
 
 ## Authentication
 
@@ -71,6 +72,22 @@ All POST forms, including login and registration, use CSRF protection. Logging o
 ### Student data and photos
 
 The app stores student names and confirmed assignment text in the configured database. Assignment images are validated and processed by the locally installed Tesseract OCR engine using request-scoped temporary data; they are not saved to the database or a persistent storage service. Request upload streams are closed after OCR, including when processing fails. Only page text is temporarily stored while the teacher reviews it; after confirmation, that page-level staging data is removed and the single confirmed transcript is retained with the detection results. No third-party OCR service receives student work. Review applicable student-data protection requirements before collecting children's work.
+
+### Custom detector APIs
+
+Apply `migrations/002_api_detectors.sql` after the `teachers` table exists (and after `001_assignments.sql` when using the assignment migrations). This API migration is separate from `002_temporary_ocr.sql`; both files have the `002_` prefix and can be applied independently. It creates a teacher-owned table with row-level security enabled and a database trigger that enforces the five-detector limit.
+
+Set `DETECTOR_SECRET_KEY` in `.env` to the URL-safe Fernet key generated above. Authentication values are encrypted before storage and are never shown in the settings pages. If the key is rotated, previously saved values cannot be decrypted; edit each affected detector and re-enter its key. The app displays this state without failing to start.
+
+Open **Your detectors** to save an HTTPS endpoint, authentication method, request format, text-field name, optional static JSON fields, response score path, score scale, and whether to invert the score. A path such as `result.ai_probability` reads nested JSON keys; `scores[0].ai` reads the first array item. Paths accept keys and numeric array indexes only. Scores are validated and converted to 0-100.
+
+Custom APIs are not called unless selected on **Quick check**. Selection is unchecked by default; each selected API receives one request with at most its configured first `max_chars` characters. Built-in detectors remain chunked and determine the overall verdict whenever they return a usable score. Custom results are shown separately and do not affect that verdict unless all built-in detectors fail to score.
+
+**Privacy:** text is sent to the configured API host whenever a teacher tests a connection or selects that detector for Quick check. The settings and Quick check pages show the destination host and remind teachers not to send student work unless their school allows it. The connection test sends a fixed, non-student 200-word sample.
+
+The HTTP client accepts HTTPS on port 443, validates DNS answers and connects to the validated IP while retaining the original host and TLS SNI. It blocks private/reserved destinations, Supabase and database hosts, credentials in URLs, and redirects; proxy environment variables are ignored. `ALLOW_INSECURE_DETECTOR_URLS=1` permits HTTP and nonstandard ports only for `localhost` during local development. Responses are limited to 1 MB, requests time out after at most 30 seconds, and a process-local sliding-window limit allows 10 test/analyze API calls per teacher per minute. This counter resets on restart and applies separately in each application worker.
+
+Run the API migration on every deployment before enabling this feature. The migration is idempotent and can be run again safely.
 
 The first time you start it, it downloads GPT-2 and DistilBERT from Hugging Face. That takes a few minutes and a few hundred MB, so you need internet for the first run. After that it uses the cached files. It also takes a few seconds to start because both models are loaded into memory.
 

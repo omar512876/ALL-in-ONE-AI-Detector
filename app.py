@@ -10,6 +10,8 @@ import psycopg2
 from helpers import query, login_required, apology, auth_error_response
 import scoring
 from assignments import bp as assignments_bp
+from api_detectors import ApiDetector, allow_teacher_call, parse_detector_url, validate_secret_key
+from detector_settings import bp as detector_settings_bp
 from images import MAX_FILE_BYTES, MAX_PAGES_PER_STUDENT, cleanup_legacy_uploads
 from supabase_auth import SupabaseAuthError, auth_request
 from detectors.perplexity import Perplexity
@@ -17,6 +19,7 @@ from detectors.bert_classifier import DistilBertDetector
 
 # reads .env and loads it into your program's environment variables.
 load_dotenv()
+validate_secret_key()
 
 app = Flask(__name__)
 secret_key = os.environ.get("SECRET_KEY", "")
@@ -41,6 +44,7 @@ SUPABASE_AUTH_PASSWORD_MARKER = "!supabase-auth-managed!"
 DETECTORS = [Perplexity(), DistilBertDetector()]
 app.config["DETECTORS"] = DETECTORS  # used by the assignments blueprint
 app.register_blueprint(assignments_bp)
+app.register_blueprint(detector_settings_bp)
 MAX_CHARS = 5000
 MAX_STUDENTS_PER_BATCH = 200
 MAX_NAME_LENGTH = 100
@@ -188,6 +192,24 @@ def add_students(classroom_id):
 @login_required
 def analyze():
     """Quick check. Standalone: nothing is saved and nothing is tied to a classroom or student."""
+    custom_detectors = query(
+        """
+        SELECT id, name, url, enabled, description, auth_type, auth_header_name,
+               secret_encrypted, request_format, text_field, extra_body, score_path,
+               score_scale, invert, max_chars, timeout_s
+        FROM custom_detectors
+        WHERE teacher_id = %s AND enabled = TRUE
+        ORDER BY created_at DESC, id DESC
+        """,
+        (session["user_id"],),
+    )
+    for detector in custom_detectors:
+        try:
+            _parsed, host, _port, _local = parse_detector_url(detector["url"])
+        except ValueError:
+            host = "invalid host"
+        detector["host"] = host
+
     if request.method == "POST":
         input_text = (request.form.get("input_text") or "").strip()
         if not input_text:
@@ -196,10 +218,57 @@ def analyze():
             return apology(f"Maximum characters allowed is {MAX_CHARS}")
 
         results, truncated = scoring.run_detectors(DETECTORS, input_text)
-        summary = scoring.summarize(results, input_text, truncated=truncated)
-        return render_template("results.html", text=input_text, results=results, summary=summary)
+        selected_ids = request.form.getlist("custom_detector_ids")
+        if any(
+            not identifier.isascii()
+            or not identifier.isdecimal()
+            or len(identifier) > 19
+            for identifier in selected_ids
+        ):
+            return apology("Choose only your enabled detectors.")
+        requested_ids = [int(identifier) for identifier in selected_ids]
+        if any(identifier < 1 or identifier > 9223372036854775807 for identifier in requested_ids):
+            return apology("Choose only your enabled detectors.")
+        if len(set(requested_ids)) != len(requested_ids):
+            return apology("Choose only your enabled detectors.")
+        custom_results = []
+        if requested_ids:
+            selected = query(
+                """
+                SELECT id, name, description, url, auth_type, auth_header_name,
+                       secret_encrypted, request_format, text_field, extra_body,
+                       score_path, score_scale, invert, max_chars, timeout_s
+                FROM custom_detectors
+                WHERE teacher_id = %s AND enabled = TRUE AND id = ANY(%s)
+                """,
+                (session["user_id"], requested_ids),
+            )
+            if len(selected) != len(requested_ids):
+                return apology("Choose only your enabled detectors.")
+            by_id = {int(detector["id"]): detector for detector in selected}
+            for identifier in requested_ids:
+                detector = ApiDetector(by_id[identifier])
+                if allow_teacher_call(session["user_id"]):
+                    custom_results.append(detector.safe_analyze(input_text))
+                else:
+                    custom_results.append(detector.result(error="rate limited"))
+                    custom_results[-1]["truncated"] = len(input_text) > detector.max_chars
 
-    return render_template("analyze.html")
+        built_in_has_score = any(
+            not result.get("error") and scoring.usable(result.get("score"))
+            for result in results
+        )
+        summary_results = results if built_in_has_score else custom_results
+        summary = scoring.summarize(summary_results, input_text, truncated=truncated)
+        return render_template(
+            "results.html",
+            text=input_text,
+            results=results,
+            custom_results=custom_results,
+            summary=summary,
+        )
+
+    return render_template("analyze.html", custom_detectors=custom_detectors)
 
 
 @app.route("/register", methods=["GET", "POST"])

@@ -164,6 +164,8 @@ def parse_detector_url(url):
         )
     ):
         raise DetectorConfigurationError("The URL host is not valid IDNA.")
+    if ip_literal and _forbidden_ip(ascii_host):
+        raise DetectorConfigurationError("This host resolves to a disallowed address.")
     if ascii_host in _blocked_hosts():
         raise DetectorConfigurationError("This host is not allowed.")
 
@@ -264,7 +266,10 @@ def score_from_response(payload, score_path, score_scale="0-1", invert=False):
             current = current[token]
     if isinstance(current, bool) or not isinstance(current, (int, float)):
         raise DetectorRequestError("unexpected response format")
-    score = float(current)
+    try:
+        score = float(current)
+    except (OverflowError, ValueError):
+        raise DetectorRequestError("unexpected response format") from None
     if not math.isfinite(score):
         raise DetectorRequestError("unexpected response format")
     if score_scale == "0-1":
@@ -346,7 +351,7 @@ class ApiDetector(Detector):
         connection = connection_class(host, port, address, self.timeout_s)
         target = urlunsplit(("", "", parsed.path or "/", parsed.query, ""))
         host_header = f"[{host}]" if ":" in host else host
-        if port not in (80, 443):
+        if port != (80 if parsed.scheme == "http" else 443):
             host_header = f"{host_header}:{port}"
         try:
             connection.putrequest("POST", target, skip_host=True, skip_accept_encoding=True)

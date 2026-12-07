@@ -64,9 +64,9 @@
     {% endif %}
 {% endmacro %}
 
-{% macro detector_rows(results) %}
-    <section class="results-section" aria-labelledby="detectors-title">
-        <h2 id="detectors-title" class="section-title">What each detector found</h2>
+{% macro detector_rows(results, title="What each detector found", section_id="detectors-title") %}
+    <section class="results-section" aria-labelledby="{{ section_id }}">
+        <h2 id="{{ section_id }}" class="section-title">{{ title }}</h2>
         <div class="detector-list">
             {% for r in results %}
                 <article class="card detector-row">
@@ -77,7 +77,9 @@
                             <p class="score {{ 'low' if value < 35 else ('mid' if value < 65 else 'high') }}">{{ value|round|int }}<span class="score-unit">/100</span></p>
                         {% endif %}
                     </div>
+                    {% if r.source and r.source.startswith('Your API:') %}<p class="muted">{{ r.source }}</p>{% endif %}
                     {% if r.description %}<p class="muted">{{ r.description }}</p>{% endif %}
+                    {% if r.truncated %}<p class="muted">Only the first part of the text was sent to this API.</p>{% endif %}
                     {% if r.error or r.score is none %}
                         <p class="muted detector-unavailable">Unavailable{% if r.error %}: {{ r.error }}{% endif %}</p>
                     {% else %}

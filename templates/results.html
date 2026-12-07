@@ -13,6 +13,9 @@
 
     {{ verdict(summary) }}
     {{ detector_rows(results) }}
+    {% if custom_results %}
+        {{ detector_rows(custom_results, "Your detectors", "your-detectors-title") }}
+    {% endif %}
     {{ how_to_read() }}
 
     <div class="page-actions">

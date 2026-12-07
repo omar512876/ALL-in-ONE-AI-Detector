@@ -26,18 +26,29 @@ CREATE INDEX IF NOT EXISTS custom_detectors_teacher_idx
 
 ALTER TABLE custom_detectors ENABLE ROW LEVEL SECURITY;
 
+CREATE TABLE IF NOT EXISTS custom_detector_limits (
+    teacher_id     BIGINT PRIMARY KEY REFERENCES teachers(id) ON DELETE CASCADE,
+    detector_count SMALLINT NOT NULL CHECK (detector_count BETWEEN 0 AND 5)
+);
+
+ALTER TABLE custom_detector_limits ENABLE ROW LEVEL SECURITY;
+
 CREATE OR REPLACE FUNCTION enforce_custom_detector_limit()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = pg_catalog, public
 AS $$
+DECLARE
+    current_count SMALLINT;
 BEGIN
-    PERFORM pg_advisory_xact_lock(
-        hashtextextended('custom-detector-limit:' || NEW.teacher_id::text, 0)
-    );
-    IF TG_OP = 'INSERT'
-       AND (SELECT count(*) FROM public.custom_detectors WHERE teacher_id = NEW.teacher_id) >= 5 THEN
+    INSERT INTO public.custom_detector_limits AS limits (teacher_id, detector_count)
+    VALUES (NEW.teacher_id, 1)
+    ON CONFLICT (teacher_id) DO UPDATE
+        SET detector_count = limits.detector_count + 1
+        WHERE limits.detector_count < 5
+    RETURNING detector_count INTO current_count;
+    IF NOT FOUND THEN
         RAISE EXCEPTION 'A teacher may save at most five custom detectors'
             USING ERRCODE = 'check_violation';
     END IF;
@@ -45,7 +56,26 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION release_custom_detector_slot()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $$
+BEGIN
+    UPDATE public.custom_detector_limits
+    SET detector_count = GREATEST(detector_count - 1, 0)
+    WHERE teacher_id = OLD.teacher_id;
+    RETURN OLD;
+END;
+$$;
+
 DROP TRIGGER IF EXISTS custom_detectors_limit ON custom_detectors;
 CREATE TRIGGER custom_detectors_limit
     BEFORE INSERT ON custom_detectors
     FOR EACH ROW EXECUTE FUNCTION enforce_custom_detector_limit();
+
+DROP TRIGGER IF EXISTS custom_detectors_release_slot ON custom_detectors;
+CREATE TRIGGER custom_detectors_release_slot
+    AFTER DELETE ON custom_detectors
+    FOR EACH ROW EXECUTE FUNCTION release_custom_detector_slot();

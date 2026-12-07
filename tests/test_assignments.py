@@ -14,6 +14,7 @@ with (
     patch.object(Perplexity, "__init__", lambda self: None),
     patch.object(DistilBertDetector, "__init__", lambda self: None),
     patch.dict(os.environ, {"SECRET_KEY": "assignments-test-secret-key-at-least-32-bytes"}, clear=False),
+    patch.dict(os.environ, {"DETECTOR_SECRET_KEY": "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA="}, clear=False),
 ):
     import app as project_app
     import assignments
@@ -56,7 +57,8 @@ class Base(unittest.TestCase):
         self.client = project_app.app.test_client()
         with self.client.session_transaction() as session:
             session["user_id"] = 1
-        page = self.client.get("/analyze").get_data(as_text=True)
+        with patch.object(project_app, "query", return_value=[]):
+            page = self.client.get("/analyze").get_data(as_text=True)
         self.csrf = re.search(r'name="csrf_token" value="([^"]+)"', page).group(1)
 
     def post(self, url, data=None, **kwargs):

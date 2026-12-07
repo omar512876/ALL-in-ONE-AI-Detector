@@ -72,7 +72,7 @@ class ScoreMappingTests(unittest.TestCase):
     def test_scale_inversion_and_bounds(self):
         self.assertEqual(score_from_response({"s": 0.2}, "s"), 20.0)
         self.assertEqual(score_from_response({"s": 20}, "s", "0-100", invert=True), 80.0)
-        for value in (float("nan"), float("inf"), -0.1, 1.1, 101):
+        for value in (float("nan"), float("inf"), -0.1, 1.1, 101, 10**400):
             with self.subTest(value=value), self.assertRaises(DetectorRequestError):
                 score_from_response({"s": value}, "s")
         for value in ("0.8", True, None):
@@ -91,6 +91,12 @@ class SSRFTests(unittest.TestCase):
                         "::1", "::ffff:10.1.2.3"):
             with self.subTest(address=address):
                 self.assertTrue(_forbidden_ip(address))
+        for url in (
+            "https://127.0.0.1", "https://10.1.2.3", "https://192.168.1.2",
+            "https://169.254.169.254", "https://[::1]", "https://[::ffff:10.1.2.3]",
+        ):
+            with self.subTest(url=url), self.assertRaises(DetectorConfigurationError):
+                parse_detector_url(url)
 
     def test_http_localhost_requires_the_development_flag(self):
         with patch.dict(os.environ, {}, clear=True):
