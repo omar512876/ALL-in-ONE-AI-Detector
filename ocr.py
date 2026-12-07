@@ -1,19 +1,19 @@
-"""Read text from a photographed page.
+"""Read text from a temporary in-memory image.
 
 Tesseract works well on printed or typed pages and poorly on handwriting, so every result
 carries an average confidence and the teacher can always correct the transcript.
 """
 import os
 
-from PIL import Image, ImageOps
+from PIL import ImageOps
 
 
 class OCRUnavailable(RuntimeError):
     """Tesseract is not installed or could not run."""
 
 
-def extract_text(path):
-    """Return (text, average_confidence_or_None) for one image file."""
+def extract_text(image):
+    """Return (text, average_confidence_or_None) for one decoded in-memory image."""
     try:
         import pytesseract
         from pytesseract import Output
@@ -21,14 +21,15 @@ def extract_text(path):
         raise OCRUnavailable("pytesseract is not installed.") from None
 
     lang = os.environ.get("OCR_LANG", "eng")
-    with Image.open(path) as image:
-        gray = ImageOps.autocontrast(ImageOps.grayscale(image))
-        try:
-            data = pytesseract.image_to_data(gray, lang=lang, output_type=Output.DICT, timeout=90)
-        except pytesseract.TesseractNotFoundError:
-            raise OCRUnavailable("The Tesseract program is not installed on the server.") from None
-        except (pytesseract.TesseractError, RuntimeError) as error:
-            raise OCRUnavailable(f"OCR failed: {error}") from None
+    gray = ImageOps.autocontrast(ImageOps.grayscale(image))
+    try:
+        data = pytesseract.image_to_data(gray, lang=lang, output_type=Output.DICT, timeout=90)
+    except pytesseract.TesseractNotFoundError:
+        raise OCRUnavailable("OCR is unavailable because Tesseract is not installed.") from None
+    except (pytesseract.TesseractError, RuntimeError):
+        raise OCRUnavailable("OCR could not read this image. Try another image or enter the text manually.") from None
+    finally:
+        gray.close()
 
     lines, confidences = {}, []
     for i, word in enumerate(data["text"]):

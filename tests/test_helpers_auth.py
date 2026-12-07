@@ -46,6 +46,24 @@ class AuthErrorResponseTests(unittest.TestCase):
         self.assertEqual(status, 503)
         self.assertIn("Supabase Auth is not configured", body)
 
+    def test_account_delete_explains_missing_server_key(self):
+        body, status = self.response(
+            SupabaseAuthError("service_key_not_configured"),
+            "delete_account",
+        )
+
+        self.assertEqual(status, 503)
+        self.assertIn("SUPABASE_SERVICE_ROLE_KEY", body)
+
+    def test_password_reset_requires_a_configured_redirect_origin(self):
+        body, status = self.response(
+            SupabaseAuthError("reset_redirect_not_configured"),
+            "password_reset",
+        )
+
+        self.assertEqual(status, 503)
+        self.assertIn("APP_BASE_URL", body)
+
 
 if __name__ == "__main__":
     unittest.main()

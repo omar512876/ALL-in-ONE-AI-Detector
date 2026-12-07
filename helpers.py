@@ -70,7 +70,25 @@ def auth_error_response(error, operation):
         code,
         error.status,
     )
-    if code in ("not_configured", "invalid_configuration"):
+    if code in (
+        "not_configured",
+        "invalid_configuration",
+        "service_key_not_configured",
+        "reset_redirect_not_configured",
+    ):
+        if operation == "password_reset" and code == "reset_redirect_not_configured":
+            return apology(
+                "Password reset is not configured. Set APP_BASE_URL to "
+                "http://127.0.0.1:5000 for local development or your app's public "
+                "HTTPS origin when deployed.",
+                503,
+            )
+        if operation == "delete_account":
+            return apology(
+                "Account deletion is unavailable. Check the Supabase URL and the "
+                "server-side SUPABASE_SERVICE_ROLE_KEY configuration.",
+                503,
+            )
         return apology(
             "Supabase Auth is not configured. Set SUPABASE_URL and "
             "SUPABASE_ANON_KEY (or SUPABASE_PUBLISHABLE_KEY) in your local .env file.",
@@ -94,11 +112,15 @@ def auth_error_response(error, operation):
             render_template(
                 "login.html",
                 notice="Please confirm your email address using the link we sent, then log in.",
+                password_reset=False,
+                account_deleted=False,
             ),
             200,
         )
     if code in ("invalid_credentials", "invalid_grant"):
-        return _login_auth_failure()
+        if operation == "login":
+            return _login_auth_failure()
+        return apology("Supabase rejected the request. Check the account and try again.", 400)
     if code in ("user_already_exists", "user_already_registered", "email_exists"):
         return apology(
             "An account may already exist for that email. Log in or reset its password.",
@@ -109,8 +131,18 @@ def auth_error_response(error, operation):
     if error.status == 400:
         if operation == "login":
             return _login_auth_failure()
+        if operation == "password_reset":
+            return apology(
+                "Supabase could not process the reset request. The link may be invalid "
+                "or expired; request a new one.",
+                400,
+            )
         return apology("Supabase rejected the request. Check the entered details and try again.", 400)
     if operation == "register":
         return apology("Supabase could not create the account. Check Auth settings and try again.", 502)
+    if operation == "password_reset":
+        return apology("Supabase could not send a password reset email. Try again later.", 502)
+    if operation == "delete_account":
+        return apology("Supabase could not delete the account. Try again later.", 502)
     return apology("Supabase could not complete login. Check Auth settings and try again.", 502)
 

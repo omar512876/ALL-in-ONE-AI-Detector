@@ -1,7 +1,7 @@
 import unittest
 from pathlib import Path
 
-from flask import Flask, render_template
+from flask import Flask, render_template, session
 from flask_wtf.csrf import CSRFProtect
 
 
@@ -15,10 +15,13 @@ app.secret_key = "template-test-secret-key-at-least-32-bytes"
 CSRFProtect(app)
 for endpoint, rule in (
     ("dashboard", "/"),
-    ("account", "/account"),
     ("login", "/login"),
     ("register", "/register"),
     ("logout", "/logout"),
+    ("profile", "/profile"),
+    ("reset_password", "/profile/password-reset"),
+    ("complete_password_reset", "/password-reset"),
+    ("delete_account", "/profile/delete"),
     ("analyze", "/analyze"),
     ("add_classroom", "/classrooms/add"),
 ):
@@ -99,18 +102,39 @@ class FrontendTemplateTests(unittest.TestCase):
         self.assertIn("404", html)
         self.assertIn("Page not found.", html)
 
-    def test_logout_is_only_shown_on_account_page_not_in_navigation(self):
+    def test_profile_template_uses_account_data_and_protected_actions(self):
+        html = self.render(
+            "profile.html",
+            teacher={"name": "Teacher Name", "email": "teacher@example.com"},
+        )
+
+        self.assertIn("Teacher Name", html)
+        self.assertIn("teacher@example.com", html)
+        self.assertIn('action="/profile/password-reset"', html)
+        self.assertIn('action="/profile/delete"', html)
+        self.assertIn('name="confirm_delete"', html)
+        self.assertIn('action="/logout" method="post"', html)
+        self.assertEqual(html.count('name="csrf_token"'), 3)
+
+    def test_signed_in_navigation_has_account_link_but_no_logout_form(self):
         with app.test_request_context("/"):
-            from flask import session
+            session["user_id"] = 12
+            html = render_template("layout.html")
 
-            session["user_id"] = 1
-            navigation = render_template("layout.html")
-            account_html = render_template("account.html")
+        self.assertIn('href="/profile">Account</a>', html)
+        self.assertNotIn('action="/logout"', html)
 
-        self.assertIn('href="/account">Account</a>', navigation)
-        self.assertNotIn('action="/logout"', navigation)
-        self.assertIn('action="/logout"', account_html)
-        self.assertIn('name="csrf_token"', account_html)
+    def test_password_reset_template_posts_token_with_csrf(self):
+        html = self.render(
+            "password_reset.html",
+            token_hash="one-time-token",
+        )
+
+        self.assertIn('action="/password-reset"', html)
+        self.assertIn('name="token_hash" value="one-time-token"', html)
+        self.assertIn('name="password"', html)
+        self.assertIn('name="confirmation"', html)
+        self.assertIn('name="csrf_token"', html)
 
 
 if __name__ == "__main__":

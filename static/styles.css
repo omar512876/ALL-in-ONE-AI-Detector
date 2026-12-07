@@ -609,6 +609,27 @@ form.form-paper > .button--full { justify-self: stretch; }
 .next-steps ol { margin: 0; padding-left: 1.3rem; }
 .next-steps li { margin: 0.35rem 0; }
 
+/* ---------- Profile ---------- */
+.account-profile,
+.account-section { margin-bottom: 1.25rem; }
+.account-profile h2 { margin: 0.2rem 0; }
+.account-eyebrow { margin: 0; color: var(--muted); font-size: 0.95rem; }
+.account-section { display: grid; justify-items: start; gap: 0.75rem; }
+.account-section .section-title { margin: 0; }
+.account-section form { margin: 0; }
+.account-danger { border-color: var(--high); border-style: dashed; }
+.account-warning { margin: 0; font-weight: 700; }
+.confirm-delete { display: flex; align-items: flex-start; gap: 0.65rem; margin: 0.5rem 0 1rem; }
+.confirm-delete input { width: 1.2rem; height: 1.2rem; margin: 0.25rem 0 0; accent-color: var(--high); flex: none; }
+.confirm-delete label { cursor: pointer; }
+.button--danger,
+button.button--danger { background: var(--high); }
+.button--danger:hover,
+button.button--danger:hover { background: var(--primary-hover); }
+.button--danger:disabled,
+button.button--danger:disabled { opacity: 0.55; cursor: not-allowed; transform: none; }
+.profile-back-link { margin: 1.5rem 0 0; }
+
 /* ---------- Assignments ---------- */
 .progress-card .form-actions form { margin: 0; }
 .progress-track { height: 1rem; border: 2px solid var(--ink); border-radius: 999px; background: var(--line); overflow: hidden; }
@@ -620,6 +641,8 @@ form.form-paper > .button--full { justify-self: stretch; }
 .page-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: 1rem; }
 .page-thumb { margin: 0; padding: 0.8rem; display: grid; gap: 0.6rem; justify-items: center; }
 .page-thumb img { width: 100%; height: 11rem; object-fit: cover; border: 2px solid var(--ink); border-radius: var(--radius); background: var(--bg); }
+.page-transcript-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.page-transcript input[type="file"] { width: 100%; }
 
 /* ---------- Class report ---------- */
 .overall-sentence { font-size: 1.3rem; margin: 0 0 1rem; }

@@ -3,18 +3,17 @@
 Flow: new assignment -> capture photos per student -> analyze -> report.
 Every route re-checks that the logged-in teacher owns the assignment.
 """
-import os
 from itertools import groupby
 
 from flask import (
     Blueprint, abort, current_app, flash, redirect, render_template, request,
-    send_from_directory, session, url_for,
+    session, url_for,
 )
 
 import ocr
 import scoring
 from helpers import apology, execute_many, login_required, query
-from images import ImageRejected, MAX_PAGES_PER_STUDENT, save_page_image
+from images import ImageRejected, MAX_PAGES_PER_STUDENT, decode_uploaded_image
 
 bp = Blueprint("assignments", __name__)
 
@@ -38,6 +37,33 @@ class ProcessingError(Exception):
     """A submission could not be analyzed; the message is shown to the teacher."""
 
 
+def recognize_uploads(files):
+    """OCR each upload and close every request stream, including on failure."""
+    pages = []
+    try:
+        for file_storage in files:
+            image = decode_uploaded_image(file_storage)
+            try:
+                pages.append(ocr.extract_text(image))
+            finally:
+                image.close()
+        return pages
+    finally:
+        close_uploads(files)
+
+
+def close_uploads(files):
+    """Attempt to close every request stream before surfacing a cleanup failure."""
+    close_error = None
+    for file_storage in files:
+        try:
+            file_storage.close()
+        except Exception as error:
+            close_error = close_error or error
+    if close_error:
+        raise RuntimeError("Could not clean up an uploaded image stream.") from close_error
+
+
 # ---------- ownership helpers ----------
 
 def get_owned_assignment_or_404(assignment_id):
@@ -55,13 +81,6 @@ def get_owned_submission_or_404(assignment_id, student_id):
     if not rows:
         abort(404)
     return rows[0]
-
-
-def upload_dir(assignment_id, submission_id):
-    return os.path.join(
-        current_app.instance_path, "uploads",
-        str(session["user_id"]), str(assignment_id), str(submission_id),
-    )
 
 
 def sync_submissions(assignment_id):
@@ -106,30 +125,13 @@ def by_classroom(rows):
 # ---------- processing ----------
 
 def process_submission(sub, detectors):
-    """OCR (if needed) -> detectors -> store. Returns (ok, message)."""
+    """Analyze only the confirmed transcript. Returns (ok, message)."""
     sub_id = sub["id"]
     try:
         text, confidence = sub.get("ocr_text") or "", sub.get("ocr_confidence")
         from_ocr = sub["text_source"] == "ocr"
-        if from_ocr:
-            pages = query(
-                "SELECT file_name FROM submission_pages WHERE submission_id = %s ORDER BY page_no",
-                (sub_id,),
-            )
-            if not pages:
-                raise ProcessingError("No photos to read.")
-            folder = upload_dir(sub["assignment_id"], sub_id)
-            parts, confidences = [], []
-            for page in pages:
-                page_text, page_conf = ocr.extract_text(os.path.join(folder, page["file_name"]))
-                parts.append(page_text)
-                if page_conf is not None:
-                    confidences.append(page_conf)
-            text = "\n\n".join(p for p in parts if p)
-            confidence = round(sum(confidences) / len(confidences), 1) if confidences else None
-
         if not scoring.clean_text(text):
-            raise ProcessingError("No readable text was found. Retake the photos or type the text in.")
+            raise ProcessingError("No confirmed readable text was found. Review the transcript or type it in.")
 
         results, truncated = scoring.run_detectors(detectors, text)
         summary = scoring.summarize(
@@ -137,7 +139,7 @@ def process_submission(sub, detectors):
         )
         if summary["band"] is None:
             raise ProcessingError("No detector returned a usable score.")
-    except (ProcessingError, ocr.OCRUnavailable) as error:
+    except ProcessingError as error:
         query(
             "UPDATE submissions SET status = 'failed', error = %s WHERE id = %s",
             (str(error), sub_id),
@@ -266,11 +268,11 @@ def detail(assignment_id):
     sync_submissions(assignment_id)
     rows = roster(assignment_id)
 
-    counts = {s: 0 for s in ("pending", "excluded", "captured", "analyzed", "failed")}
+    counts = {s: 0 for s in ("pending", "review", "excluded", "captured", "analyzed", "failed")}
     for r in rows:
         counts[r["status"]] += 1
     in_scope = len(rows) - counts["excluded"]
-    next_pending = next((r for r in rows if r["status"] == "pending"), None)
+    next_pending = next((r for r in rows if r["status"] in ("pending", "review")), None)
     return render_template(
         "assignment_detail.html",
         assignment=assignment,
@@ -286,7 +288,6 @@ def detail(assignment_id):
 @login_required
 def capture(assignment_id, student_id):
     sub = get_owned_submission_or_404(assignment_id, student_id)
-    folder = upload_dir(assignment_id, sub["id"])
 
     if request.method == "POST":
         if sub["status"] == "excluded":
@@ -301,107 +302,211 @@ def capture(assignment_id, student_id):
                 return redirect(url_for("assignments.capture", assignment_id=assignment_id, student_id=student_id))
             if len(text) > MAX_TRANSCRIPT_CHARS:
                 return apology(f"Text is limited to {MAX_TRANSCRIPT_CHARS:,} characters.", 400)
-            query(
-                "UPDATE submissions SET status = 'captured', text_source = 'manual', ocr_text = %s WHERE id = %s",
-                (text, sub["id"]),
-                fetch=False,
-            )
-            flash("Text saved.")
-        else:
-            files = [f for f in request.files.getlist("photos") if f and f.filename]
-            existing = query(
-                "SELECT COALESCE(MAX(page_no), 0) AS last, COUNT(*) AS n FROM submission_pages WHERE submission_id = %s",
-                (sub["id"],),
-            )[0]
-            if not files:
-                flash("Choose or take at least one photo.")
-                return redirect(url_for("assignments.capture", assignment_id=assignment_id, student_id=student_id))
-            if existing["n"] + len(files) > MAX_PAGES_PER_STUDENT:
-                flash(f"A student can have at most {MAX_PAGES_PER_STUDENT} pages.")
-                return redirect(url_for("assignments.capture", assignment_id=assignment_id, student_id=student_id))
-
-            saved = []
-            try:
-                for f in files:
-                    saved.append(save_page_image(f, folder))
-            except ImageRejected as error:
-                for name in saved:  # nothing is kept if any photo is rejected
-                    os.remove(os.path.join(folder, name))
-                flash(str(error))
-                return redirect(url_for("assignments.capture", assignment_id=assignment_id, student_id=student_id))
-
-            statements = [
+            execute_many([
+                ("DELETE FROM submission_pages WHERE submission_id = %s", (sub["id"],)),
                 (
-                    "INSERT INTO submission_pages (submission_id, page_no, file_name) VALUES (%s, %s, %s)",
-                    (sub["id"], existing["last"] + i, name),
-                )
-                for i, name in enumerate(saved, start=1)
-            ]
-            statements.append((
-                "UPDATE submissions SET status = 'captured', text_source = 'ocr', ocr_text = NULL WHERE id = %s",
+                    """
+                    UPDATE submissions
+                    SET status = 'captured', text_source = 'manual', ocr_text = %s,
+                        ocr_confidence = NULL, word_count = NULL, overall_score = NULL,
+                        band = NULL, confidence = NULL, notes = NULL, error = NULL,
+                        analyzed_at = NULL
+                    WHERE id = %s
+                    """,
+                    (text, sub["id"]),
+                ),
+                ("DELETE FROM submission_results WHERE submission_id = %s", (sub["id"],)),
+            ])
+            flash("Text saved. It will be analyzed with the assignment's detectors.")
+            return redirect(url_for("assignments.capture", assignment_id=assignment_id, student_id=student_id))
+
+        if action == "confirm":
+            pages = query(
+                "SELECT ocr_confidence FROM submission_pages WHERE submission_id = %s ORDER BY page_no",
                 (sub["id"],),
-            ))
-            execute_many(statements)
-            flash(f"Saved {len(saved)} photo(s).")
+            )
+            if sub["status"] != "review" or not pages:
+                flash("Upload and review at least one page before confirming the transcript.")
+                return redirect(url_for("assignments.capture", assignment_id=assignment_id, student_id=student_id))
+            text = (request.form.get("review_text") or "").strip()
+            if not text:
+                flash("The transcript is empty. Correct it or add readable text before confirming.")
+                return redirect(url_for("assignments.capture", assignment_id=assignment_id, student_id=student_id))
+            if len(text) > MAX_TRANSCRIPT_CHARS:
+                return apology(f"Text is limited to {MAX_TRANSCRIPT_CHARS:,} characters.", 400)
+            confidence_values = [float(p["ocr_confidence"]) for p in pages if p["ocr_confidence"] is not None]
+            confidence = round(sum(confidence_values) / len(confidence_values), 1) if confidence_values else None
+            execute_many([
+                (
+                    """
+                    UPDATE submissions
+                    SET status = 'captured', text_source = 'ocr', ocr_text = %s,
+                        ocr_confidence = %s, word_count = NULL, overall_score = NULL,
+                        band = NULL, confidence = NULL, notes = NULL, error = NULL,
+                        analyzed_at = NULL
+                    WHERE id = %s
+                    """,
+                    (text, confidence, sub["id"]),
+                ),
+                ("DELETE FROM submission_pages WHERE submission_id = %s", (sub["id"],)),
+                ("DELETE FROM submission_results WHERE submission_id = %s", (sub["id"],)),
+            ])
+            flash("Transcript confirmed. It is ready for analysis.")
+            return redirect(url_for("assignments.capture", assignment_id=assignment_id, student_id=student_id))
+
+        files = [f for f in request.files.getlist("photos") if f and f.filename]
+        existing = query(
+            "SELECT COALESCE(MAX(page_no), 0) AS last, COUNT(*) AS n FROM submission_pages WHERE submission_id = %s",
+            (sub["id"],),
+        )[0]
+        if not files:
+            flash("Choose or take at least one photo.")
+            return redirect(url_for("assignments.capture", assignment_id=assignment_id, student_id=student_id))
+        existing_count = existing["n"] if sub["status"] == "review" else 0
+        if existing_count + len(files) > MAX_PAGES_PER_STUDENT:
+            try:
+                close_uploads(files)
+            except RuntimeError:
+                current_app.logger.warning("Could not close an over-limit upload stream.")
+                return apology("The upload could not be cleaned up. Try again.", 500)
+            flash(f"A student can have at most {MAX_PAGES_PER_STUDENT} pages.")
+            return redirect(url_for("assignments.capture", assignment_id=assignment_id, student_id=student_id))
+
+        try:
+            recognized = recognize_uploads(files)
+        except ImageRejected as error:
+            flash(str(error))
+            return redirect(url_for("assignments.capture", assignment_id=assignment_id, student_id=student_id))
+        except ocr.OCRUnavailable as error:
+            flash(str(error))
+            return redirect(url_for("assignments.capture", assignment_id=assignment_id, student_id=student_id))
+        except Exception as error:
+            current_app.logger.warning("Unexpected OCR upload failure (type=%s)", type(error).__name__)
+            flash("The images could not be processed. Try again or enter the text manually.")
+            return redirect(url_for("assignments.capture", assignment_id=assignment_id, student_id=student_id))
+
+        extracted_length = sum(len(page_text) for page_text, _ in recognized) + 2 * max(0, len(recognized) - 1)
+        if extracted_length > MAX_TRANSCRIPT_CHARS:
+            flash(f"The extracted text is over the {MAX_TRANSCRIPT_CHARS:,}-character limit. Upload fewer pages.")
+            return redirect(url_for("assignments.capture", assignment_id=assignment_id, student_id=student_id))
+
+        page_start = existing["last"] if sub["status"] == "review" else 0
+        statements = []
+        if sub["status"] != "review":
+            statements.append(("DELETE FROM submission_pages WHERE submission_id = %s", (sub["id"],)))
+        statements.extend(
+            (
+                "INSERT INTO submission_pages (submission_id, page_no, page_text, ocr_confidence) VALUES (%s, %s, %s, %s)",
+                (sub["id"], page_start + i, page_text, page_confidence),
+            )
+            for i, (page_text, page_confidence) in enumerate(recognized, start=1)
+        )
+        statements.extend([
+            (
+                """
+                UPDATE submissions
+                SET status = 'review', text_source = 'ocr', ocr_text = NULL,
+                    ocr_confidence = NULL, word_count = NULL, overall_score = NULL,
+                    band = NULL, confidence = NULL, notes = NULL, error = NULL,
+                    analyzed_at = NULL
+                WHERE id = %s
+                """,
+                (sub["id"],),
+            ),
+            ("DELETE FROM submission_results WHERE submission_id = %s", (sub["id"],)),
+        ])
+        execute_many(statements)
+        flash(f"Read {len(recognized)} image(s). Review and confirm the transcript below.")
 
         if request.form.get("then") == "next":
             nxt = next(
-                (r for r in roster(assignment_id) if r["status"] == "pending" and r["student_id"] != student_id),
+                (r for r in roster(assignment_id) if r["status"] in ("pending", "review") and r["student_id"] != student_id),
                 None,
             )
             if nxt:
                 return redirect(url_for("assignments.capture", assignment_id=assignment_id, student_id=nxt["student_id"]))
-            flash("That was the last student still waiting. Ready to analyze.")
+            flash("That was the last student still waiting. Review transcripts before analysis.")
             return redirect(url_for("assignments.detail", assignment_id=assignment_id))
         return redirect(url_for("assignments.capture", assignment_id=assignment_id, student_id=student_id))
 
     pages = query(
-        "SELECT id, page_no FROM submission_pages WHERE submission_id = %s ORDER BY page_no", (sub["id"],)
+        "SELECT id, page_no, page_text, ocr_confidence FROM submission_pages WHERE submission_id = %s ORDER BY page_no",
+        (sub["id"],),
     )
+    review_text = "\n\n".join(page["page_text"] for page in pages if page["page_text"])
     return render_template(
         "capture.html", sub=sub, pages=pages, max_pages=MAX_PAGES_PER_STUDENT,
+        max_file_mb=5, max_chars=MAX_TRANSCRIPT_CHARS, review_text=review_text,
         manual_text=sub["ocr_text"] if sub["text_source"] == "manual" else "",
     )
 
 
-@bp.route("/assignments/<int:assignment_id>/students/<int:student_id>/pages/<int:page_id>/image")
+@bp.post("/assignments/<int:assignment_id>/students/<int:student_id>/pages/<int:page_id>/replace")
 @login_required
-def page_image(assignment_id, student_id, page_id):
+def replace_page(assignment_id, student_id, page_id):
     sub = get_owned_submission_or_404(assignment_id, student_id)
+    if sub["status"] != "review":
+        abort(400)
     rows = query(
-        "SELECT file_name FROM submission_pages WHERE id = %s AND submission_id = %s",
+        "SELECT id FROM submission_pages WHERE id = %s AND submission_id = %s",
         (page_id, sub["id"]),
     )
     if not rows:
         abort(404)
-    response = send_from_directory(upload_dir(assignment_id, sub["id"]), rows[0]["file_name"], mimetype="image/jpeg")
-    response.headers["Cache-Control"] = "private, no-store"
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    return response
+    upload = request.files.get("photo")
+    if not upload or not upload.filename:
+        flash("Choose a replacement image.")
+        return redirect(url_for("assignments.capture", assignment_id=assignment_id, student_id=student_id))
+    try:
+        page_text, page_confidence = recognize_uploads([upload])[0]
+    except ImageRejected as error:
+        flash(str(error))
+        return redirect(url_for("assignments.capture", assignment_id=assignment_id, student_id=student_id))
+    except ocr.OCRUnavailable as error:
+        flash(str(error))
+        return redirect(url_for("assignments.capture", assignment_id=assignment_id, student_id=student_id))
+    except Exception as error:
+        current_app.logger.warning("Unexpected OCR replacement failure (type=%s)", type(error).__name__)
+        flash("The replacement image could not be processed. Try again or edit the transcript.")
+        return redirect(url_for("assignments.capture", assignment_id=assignment_id, student_id=student_id))
+    other_pages = query(
+        "SELECT page_text FROM submission_pages WHERE submission_id = %s AND id <> %s",
+        (sub["id"], page_id),
+    )
+    combined_length = sum(len(page["page_text"]) for page in other_pages) + len(page_text)
+    if combined_length + 2 * len(other_pages) > MAX_TRANSCRIPT_CHARS:
+        flash(f"The replacement would exceed the {MAX_TRANSCRIPT_CHARS:,}-character transcript limit.")
+        return redirect(url_for("assignments.capture", assignment_id=assignment_id, student_id=student_id))
+    query(
+        "UPDATE submission_pages SET page_text = %s, ocr_confidence = %s WHERE id = %s AND submission_id = %s",
+        (page_text, page_confidence, page_id, sub["id"]),
+        fetch=False,
+    )
+    flash("Page replaced. Review the updated transcript.")
+    return redirect(url_for("assignments.capture", assignment_id=assignment_id, student_id=student_id))
 
 
 @bp.post("/assignments/<int:assignment_id>/students/<int:student_id>/pages/<int:page_id>/delete")
 @login_required
 def delete_page(assignment_id, student_id, page_id):
     sub = get_owned_submission_or_404(assignment_id, student_id)
+    if sub["status"] != "review":
+        abort(400)
     rows = query(
-        "DELETE FROM submission_pages WHERE id = %s AND submission_id = %s RETURNING file_name",
+        "DELETE FROM submission_pages WHERE id = %s AND submission_id = %s RETURNING id",
         (page_id, sub["id"]),
     )
     if rows:
-        try:
-            os.remove(os.path.join(upload_dir(assignment_id, sub["id"]), rows[0]["file_name"]))
-        except OSError:
-            pass
         left = query("SELECT COUNT(*) AS n FROM submission_pages WHERE submission_id = %s", (sub["id"],))[0]["n"]
-        if left == 0 and sub["text_source"] == "ocr" and sub["status"] != "excluded":
+        if left == 0:
             query(
-                "UPDATE submissions SET status = 'pending', ocr_text = NULL WHERE id = %s",
+                """
+                UPDATE submissions SET status = 'pending', ocr_text = NULL, ocr_confidence = NULL
+                WHERE id = %s
+                """,
                 (sub["id"],),
                 fetch=False,
             )
-        elif sub["status"] == "analyzed":
-            query("UPDATE submissions SET status = 'captured' WHERE id = %s", (sub["id"],), fetch=False)
         flash("Page removed.")
     return redirect(url_for("assignments.capture", assignment_id=assignment_id, student_id=student_id))
 
@@ -419,7 +524,9 @@ def set_status(assignment_id, student_id):
             """
             UPDATE submissions SET status = CASE
                 WHEN overall_score IS NOT NULL THEN 'analyzed'
-                WHEN ocr_text IS NOT NULL OR EXISTS (SELECT 1 FROM submission_pages p WHERE p.submission_id = submissions.id)
+                WHEN EXISTS (SELECT 1 FROM submission_pages p WHERE p.submission_id = submissions.id)
+                    THEN 'review'
+                WHEN ocr_text IS NOT NULL
                     THEN 'captured'
                 ELSE 'pending' END
             WHERE id = %s AND status = 'excluded'
@@ -500,7 +607,6 @@ def student_report(assignment_id, student_id):
         "WHERE submission_id = %s ORDER BY detector",
         (sub["id"],),
     )
-    pages = query("SELECT id, page_no FROM submission_pages WHERE submission_id = %s ORDER BY page_no", (sub["id"],))
     history = query(
         """
         SELECT a.title, sub.overall_score, sub.band
@@ -512,7 +618,7 @@ def student_report(assignment_id, student_id):
         (student_id, session["user_id"], assignment_id),
     )
     return render_template(
-        "student_report.html", sub=sub, results=results, pages=pages, history=history,
+        "student_report.html", sub=sub, results=results, history=history,
         summary=summary_from_row(sub, results), max_chars=MAX_TRANSCRIPT_CHARS,
     )
 

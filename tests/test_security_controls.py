@@ -73,8 +73,12 @@ class SecurityControlTests(unittest.TestCase):
                 },
             )
 
-        self.assertEqual(response.status_code, 403)
-        self.assertIn("Confirm your email address", response.get_data(as_text=True))
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(
+            "confirm your email address",
+            response.get_data(as_text=True).lower(),
+        )
+        self.assertNotIn("Something went wrong", response.get_data(as_text=True))
         query.assert_not_called()
         with client.session_transaction() as session:
             self.assertNotIn("user_id", session)
@@ -89,8 +93,8 @@ class SecurityControlTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         auth_request.assert_not_called()
 
-    def test_account_page_requires_login(self):
-        response = project_app.app.test_client().get("/account")
+    def test_profile_page_requires_login(self):
+        response = project_app.app.test_client().get("/profile")
 
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response.headers["Location"], "/login")

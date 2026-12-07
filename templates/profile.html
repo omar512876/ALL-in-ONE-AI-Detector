@@ -1,0 +1,52 @@
+{% extends "layout.html" %}
+
+{% block title %}My account{% endblock %}
+{% block main_width %}site-main--wide{% endblock %}
+
+{% block main %}
+    <div class="page-heading page-heading--left">
+        <h1 class="page-title">My account</h1>
+        <p class="lead">Manage your profile and account security.</p>
+    </div>
+
+    <section class="card account-profile" aria-labelledby="account-name">
+        <div>
+            <p class="account-eyebrow">Teacher profile</p>
+            <h2 id="account-name">{{ teacher.name }}</h2>
+            <p class="muted">{{ teacher.email }}</p>
+        </div>
+    </section>
+
+    <section class="card account-section" aria-labelledby="logout-title">
+        <h2 id="logout-title" class="section-title">Sign out</h2>
+        <p class="muted">End your current session on this device.</p>
+        <form action="{{ url_for('logout') }}" method="post">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="button button--secondary" type="submit">Log out</button>
+        </form>
+    </section>
+
+    <section class="card account-section" aria-labelledby="password-title">
+        <h2 id="password-title" class="section-title">Password security</h2>
+        <p class="muted">We'll email a secure password reset link to your account address.</p>
+        <form action="{{ url_for('reset_password') }}" method="post">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="button button--secondary" type="submit">Send reset email</button>
+        </form>
+    </section>
+
+    <section class="card account-section account-danger" aria-labelledby="delete-title">
+        <h2 id="delete-title" class="section-title">Delete account</h2>
+        <p class="account-warning">This is permanent and cannot be undone. Your account and associated app data will be deleted.</p>
+        <form action="{{ url_for('delete_account') }}" method="post" data-delete-confirm="Delete your account and associated app data? This cannot be undone.">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div class="confirm-delete">
+                <input id="confirm-delete" name="confirm_delete" type="checkbox" value="yes" required>
+                <label for="confirm-delete">I understand that deleting my account is permanent.</label>
+            </div>
+            <button class="button button--danger" type="submit">Delete my account</button>
+        </form>
+    </section>
+
+    <p class="profile-back-link"><a class="back-link" href="{{ url_for('dashboard') }}">Return to classrooms</a></p>
+{% endblock %}
