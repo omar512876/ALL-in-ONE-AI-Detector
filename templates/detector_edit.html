@@ -1,0 +1,108 @@
+{% extends "layout.html" %}
+
+{% block title %}{{ 'Edit detector' if detector_id else 'Add detector' }}{% endblock %}
+
+{% block main %}
+    <a class="back-link" href="{{ url_for('detector_settings.index') }}">Back to your detectors</a>
+    <div class="page-heading page-heading--left">
+        <h1 class="page-title">{{ 'Edit detector' if detector_id else 'Add a detector API' }}</h1>
+        <p class="lead">Configure how the API receives text and returns its AI-likeness score.</p>
+    </div>
+
+    {% if error %}<p class="notice" role="alert">{{ error }}</p>{% endif %}
+    <p class="notice" role="note">Text you check with this detector is sent to {{ privacy_host or 'the API host you configure' }}. Do not use it for student work unless your school allows it.</p>
+
+    <form class="form-paper" action="{{ url_for('detector_settings.edit', detector_id=detector_id) if detector_id else url_for('detector_settings.create') }}" method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="field-group">
+            <label for="name">Name</label>
+            <input id="name" name="name" type="text" maxlength="60" required value="{{ detector.name }}">
+        </div>
+        <div class="field-group">
+            <label for="description">Description <span class="muted">(optional)</span></label>
+            <input id="description" name="description" type="text" maxlength="200" value="{{ detector.description }}">
+        </div>
+        <div class="field-group">
+            <label for="url">HTTPS API URL</label>
+            <input id="url" name="url" type="url" maxlength="2048" required value="{{ detector.url }}" placeholder="https://detector.example/api/score">
+            <p class="field-hint">Only HTTPS on port 443 is allowed. Local HTTP is available only when ALLOW_INSECURE_DETECTOR_URLS=1.</p>
+        </div>
+        <div class="field-group">
+            <label for="auth_type">Authentication</label>
+            <select id="auth_type" name="auth_type">
+                <option value="none" {{ 'selected' if detector.auth_type == 'none' else '' }}>None</option>
+                <option value="bearer" {{ 'selected' if detector.auth_type == 'bearer' else '' }}>Bearer token</option>
+                <option value="header" {{ 'selected' if detector.auth_type == 'header' else '' }}>Custom header</option>
+            </select>
+        </div>
+        <div class="field-group">
+            <label for="auth_header_name">Authentication header name</label>
+            <input id="auth_header_name" name="auth_header_name" type="text" maxlength="100" value="{{ detector.auth_header_name }}" placeholder="X-API-Key">
+            <p class="field-hint">Used only with custom-header authentication.</p>
+        </div>
+        <div class="field-group">
+            <label for="secret">Authentication value</label>
+            <input id="secret" name="secret" type="password" maxlength="4096" autocomplete="new-password" value="">
+            <p class="field-hint">Key status: {{ secret_status }}. The value is encrypted and never shown again.</p>
+        </div>
+        <div class="field-group">
+            <label for="request_format">Request format</label>
+            <select id="request_format" name="request_format">
+                <option value="json" {{ 'selected' if detector.request_format == 'json' else '' }}>JSON</option>
+                <option value="form" {{ 'selected' if detector.request_format == 'form' else '' }}>Form URL-encoded</option>
+            </select>
+        </div>
+        <div class="field-group">
+            <label for="text_field">Text field name</label>
+            <input id="text_field" name="text_field" type="text" maxlength="100" required value="{{ detector.text_field }}">
+        </div>
+        <div class="field-group">
+            <label for="extra_body">Extra static fields (JSON object)</label>
+            <textarea id="extra_body" name="extra_body" rows="5" maxlength="10000">{{ detector.extra_body }}</textarea>
+            <p class="field-hint">The text field is added separately and replaces any matching static field.</p>
+        </div>
+        <div class="field-group">
+            <label for="score_path">Response score path</label>
+            <input id="score_path" name="score_path" type="text" maxlength="250" required value="{{ detector.score_path }}" placeholder="result.ai_probability">
+            <p class="field-hint">Use dotted object keys and numeric array indexes, such as scores[0].ai.</p>
+        </div>
+        <div class="field-group">
+            <label for="score_scale">Score scale</label>
+            <select id="score_scale" name="score_scale">
+                <option value="0-1" {{ 'selected' if detector.score_scale == '0-1' else '' }}>0 to 1</option>
+                <option value="0-100" {{ 'selected' if detector.score_scale == '0-100' else '' }}>0 to 100</option>
+            </select>
+        </div>
+        <label class="choice">
+            <input type="checkbox" name="invert" {{ 'checked' if detector.invert else '' }}>
+            <span>Invert the score (API returns a human score)</span>
+        </label>
+        <div class="field-group">
+            <label for="max_chars">Maximum characters sent</label>
+            <input id="max_chars" name="max_chars" type="number" min="1" max="20000" required value="{{ detector.max_chars }}">
+        </div>
+        <div class="field-group">
+            <label for="timeout_s">Request timeout (seconds)</label>
+            <input id="timeout_s" name="timeout_s" type="number" min="1" max="30" required value="{{ detector.timeout_s }}">
+        </div>
+        <label class="choice">
+            <input type="checkbox" name="enabled" {{ 'checked' if detector.enabled else '' }}>
+            <span>Enable this detector for Quick check</span>
+        </label>
+        <div class="form-actions">
+            <a class="button button--secondary" href="{{ url_for('detector_settings.index') }}">Cancel</a>
+            <button class="button" type="submit">{{ 'Save changes' if detector_id else 'Save detector' }}</button>
+        </div>
+    </form>
+
+    {% if detector_id %}
+        <section class="card results-section" aria-labelledby="test-title">
+            <h2 id="test-title" class="section-title">Test connection</h2>
+            <p class="muted">Sends a fixed 200-word sample to {{ privacy_host or 'this API host' }} and checks the configured score path.</p>
+            <form action="{{ url_for('detector_settings.test', detector_id=detector_id) }}" method="post">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button class="button button--secondary" type="submit">Send test sample</button>
+            </form>
+        </section>
+    {% endif %}
+{% endblock %}
